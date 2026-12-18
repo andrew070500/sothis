@@ -37,7 +37,15 @@ pip install -e ".[all]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/
 ```
 
 Without it pip stops with "No matching distribution found for pyesorex".
-`pycpl` also needs ESO's CPL C library installed first (see section 2).
+`pycpl` is compiled against ESO's CPL C library, version **7.4 or newer**,
+which must be installed first (see section 2; point the build to it with
+`CPLDIR=<prefix>` if it is not in `/usr`). Older system packages (e.g. CPL
+7.3.2 on some Linux distributions) fail with "Found unsuitable version".
+On a machine that will only run `extract` and `analyse`, skip it:
+
+```bash
+pip install -e ".[extract,analyse]"
+```
 
 The extras can also be installed separately:
 
