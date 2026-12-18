@@ -238,7 +238,19 @@ class Config:
             if unknown:
                 raise ConfigError(f"observations[{i}]: unknown keys {sorted(unknown)}")
             item = dict(item)
-            item["raw"] = _path(item.get("raw"), base)
+            raw_value = item.get("raw")
+            if raw_value and any(c in str(raw_value) for c in "*?["):
+                # a pattern such as ~/ESO/* : one observation per matching folder
+                if item.get("name"):
+                    raise ConfigError(f"observations[{i}]: 'name' cannot be used with a pattern in 'raw'")
+                pattern = _path(raw_value, base)
+                matches = sorted(m for m in Path(pattern.anchor).glob(str(pattern.relative_to(pattern.anchor)))
+                                 if m.is_dir())
+                if not matches:
+                    raise ConfigError(f"observations[{i}]: no folder matches {raw_value!r}")
+                observations.extend(Observation(**{**item, "raw": m}) for m in matches)
+                continue
+            item["raw"] = _path(raw_value, base)
             if item["raw"] is None and not item.get("name"):
                 raise ConfigError(f"observations[{i}]: give 'raw' or 'name'")
             observations.append(Observation(**item))

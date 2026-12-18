@@ -31,6 +31,10 @@ A list, one entry per night and wavelength setting.
 
 An entry with only `name` refers to a night already reduced into the project.
 
+`raw` may be a pattern such as `~/ESO/*` or `~/ESO/2022-*`: every matching
+folder becomes one observation, with the entry's other keys (e.g. `setting`)
+applied to each. `name` cannot be combined with a pattern.
+
 ## `reduce`
 
 | key | default | meaning |

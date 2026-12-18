@@ -12,6 +12,7 @@ project: ~/SOTHIS-projects/betapic
 # name / setting / exposure_time are read from the FITS headers when omitted.
 observations:
   - raw: ~/ESO/2022-04-05_M4368
+  # - raw: ~/ESO/*          # a pattern: every matching folder is one observation
   # - raw: ~/ESO/2024-09-19
   #   setting: M4368       # needed if the download holds several settings
   #   name: 2024-09-19_M4368

@@ -7,6 +7,8 @@
     sothis extract betapic.yaml         extr/ -> planet spectra        (PSF subtraction)
     sothis analyse betapic.yaml         spectra -> CCF (planets) or CCF maps (all rows)
     sothis run    betapic.yaml          all three, skipping what is already done
+
+reduce, extract and run take --jobs N to process N nights at the same time.
 """
 
 from __future__ import annotations
@@ -121,6 +123,12 @@ def cmd_reduce(args) -> int:
     from .stages import reduce
 
     cfg = _load(args)
+    if args.jobs > 1:
+        from .parallel import run_parallel
+
+        run_parallel(cfg, ["reduce"], args.jobs, only=args.only,
+                     extra={"reduce": ["--clean"] if args.clean else []})
+        return 0
     if args.clean:
         cfg.reduce.clean = True
     reduce.run_stage(cfg, only=args.only)
@@ -131,7 +139,18 @@ def cmd_extract(args) -> int:
     """``sothis extract``: run the PSF-subtraction stage (``--only``, ``--force``)."""
     from .stages import extract
 
-    extract.run_stage(_load(args), only=args.only, force=args.force)
+    cfg = _load(args)
+    if args.jobs > 1:
+        from .parallel import run_parallel
+        from .stages.reduce import get_reducer
+
+        if get_reducer(cfg).makes_spectra:
+            extract.run_stage(cfg)  # logs that extraction is skipped
+            return 0
+        run_parallel(cfg, ["extract"], args.jobs, only=args.only,
+                     extra={"extract": ["--force"] if args.force else []})
+        return 0
+    extract.run_stage(cfg, only=args.only, force=args.force)
     return 0
 
 
@@ -148,8 +167,15 @@ def cmd_run(args) -> int:
     from .stages import analyse, extract, reduce
 
     cfg = _load(args)
-    reduce.run_stage(cfg, only=args.only)
-    extract.run_stage(cfg, only=args.only)
+    if args.jobs > 1:
+        from .parallel import run_parallel
+        from .stages.reduce import get_reducer
+
+        stages = ["reduce"] if get_reducer(cfg).makes_spectra else ["reduce", "extract"]
+        run_parallel(cfg, stages, args.jobs, only=args.only)
+    else:
+        reduce.run_stage(cfg, only=args.only)
+        extract.run_stage(cfg, only=args.only)
     analyse.run_stage(cfg)
     return 0
 
@@ -176,15 +202,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--only", nargs="+", metavar="OBS", help="only these observation folders")
     sp.add_argument("--clean", action="store_true",
                     help="delete SOTHIS-made raw/ and extr/ first (the source data is never touched)")
+    sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
+                    help="nights processed at the same time (default 1); cores are shared between them")
     sp = add("extract", cmd_extract, "PSF subtraction and planet spectrum extraction")
     sp.add_argument("--only", nargs="+", metavar="OBS")
     sp.add_argument("--force", action="store_true", help="redo even if spectra exist")
+    sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
+                    help="nights processed at the same time (default 1); cores are shared between them")
     sp = add("analyse", cmd_analyse, "preprocess, merge and cross-correlate")
     sp.add_argument("--steps", nargs="+", metavar="STEP",
                     help="collect tellurics preprocess merge model ccf plot")
     sp.add_argument("--force", action="store_true")
     sp = add("run", cmd_run, "reduce, extract and analyse, skipping finished work")
     sp.add_argument("--only", nargs="+", metavar="OBS")
+    sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
+                    help="nights processed at the same time (default 1); cores are shared between them")
     return p
 
 

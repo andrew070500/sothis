@@ -1,0 +1,64 @@
+"""Tests for running several nights at once (--jobs) and raw-folder patterns in the config."""
+
+import pytest
+import yaml
+
+from sothis import parallel
+from sothis.config import Config, ConfigError
+from sothis.runner import StepFailed
+
+
+def _cfg(tmp_path, observations):
+    p = tmp_path / "t.yaml"
+    p.write_text(yaml.safe_dump({"target": {"name": "bet Pic"}, "project": str(tmp_path / "proj"),
+                                 "observations": observations}))
+    return Config.load(p)
+
+
+def test_raw_pattern_expands_to_folders(tmp_path):
+    for n in ("2022-04-05", "2022-04-11", "2023-01-01"):
+        (tmp_path / "ESO" / n).mkdir(parents=True)
+    (tmp_path / "ESO" / "notes.txt").write_text("")
+    cfg = _cfg(tmp_path, [{"raw": str(tmp_path / "ESO" / "2022-*"), "setting": "M4368"}])
+    assert [o.raw.name for o in cfg.observations] == ["2022-04-05", "2022-04-11"]
+    assert all(o.setting == "M4368" for o in cfg.observations)
+
+
+def test_raw_pattern_errors(tmp_path):
+    with pytest.raises(ConfigError, match="no folder matches"):
+        _cfg(tmp_path, [{"raw": str(tmp_path / "nothing*")}])
+    (tmp_path / "a1").mkdir()
+    with pytest.raises(ConfigError, match="'name' cannot be used"):
+        _cfg(tmp_path, [{"raw": str(tmp_path / "a*"), "name": "x"}])
+
+
+def test_processes_per_job(monkeypatch):
+    monkeypatch.setenv("SOTHIS_PROCESSES", "16")
+    assert parallel.processes_per_job(4) == 4
+    assert parallel.processes_per_job(32) == 1
+
+
+def test_run_parallel_runs_every_night_and_reports_failures(tmp_path, monkeypatch):
+    names = ["n1", "n2", "bad", "n4"]
+    cfg = _cfg(tmp_path, [{"name": n} for n in names])
+    record = tmp_path / "calls.txt"
+    # stand-in for 'sothis <stage> <config> --only <night>': record the call, fail for night 'bad'
+    monkeypatch.setattr(parallel, "_ENTRY", (
+        "import os, sys; a = sys.argv[1:]; "
+        f"open({str(record)!r}, 'a').write(a[0] + ' ' + a[3] + ' ' + os.environ['SOTHIS_PROCESSES'] + chr(10)); "
+        "sys.exit(1 if a[3] == 'bad' else 0)"))
+    monkeypatch.setenv("SOTHIS_PROCESSES", "8")
+    with pytest.raises(StepFailed, match="1 of 4 night"):
+        parallel.run_parallel(cfg, ["reduce", "extract"], jobs=2)
+    calls = sorted(record.read_text().split("\n")[:-1])
+    # every good night reduced and extracted; the failed one stops after reduce; 8 cores / 2 jobs = 4
+    assert calls == sorted([f"{s} {n} 4" for n in ("n1", "n2", "n4") for s in ("reduce", "extract")]
+                           + ["reduce bad 4"])
+    logs = list((tmp_path / "proj" / "logs").glob("bad-reduce-*.log"))
+    assert len(logs) == 1
+
+
+def test_only_filters_nights(tmp_path):
+    cfg = _cfg(tmp_path, [{"name": "a"}, {"name": "b"}, {"name": "c", "skip": True}])
+    assert parallel.night_names(cfg) == ["a", "b"]
+    assert parallel.night_names(cfg, only=["b"]) == ["b"]

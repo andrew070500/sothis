@@ -24,6 +24,7 @@ Options:
 | `--clean` | reduce | delete the `raw/` and `extr/` folders SOTHIS made and start again (your ESO download is never touched) |
 | `--force` | extract, analyse | redo work whose outputs already exist |
 | `--steps STEP [...]` | analyse | run only these analysis steps (always in pipeline order) |
+| `-j N`, `--jobs N` | reduce, extract, run | process N nights at the same time (see below) |
 | `-v`, `--verbose` | all | more log output |
 | `--version` | | print the version |
 
@@ -41,6 +42,24 @@ sothis status betapic.yaml
 Every stage can be re-run safely. The reduction script restarts at its last
 unfinished recipe (markers in `extr/.reduction_state`); `extract` and
 `analyse` skip outputs that already exist unless `--force` is given.
+
+## Many nights in parallel
+
+List every night in the config (or use a pattern, `raw: ~/ESO/*`), then
+
+```bash
+sothis run betapic.yaml --jobs 4
+```
+
+reduces and extracts 4 nights at a time; with `run` each worker takes a night
+from reduction straight into extraction, and the analysis runs once at the
+end over all nights. Each night runs in its own process with its log in
+`<project>/logs/<night>-<stage>-<time>.log`. The PSF subtraction is itself
+multi-core, so each worker gets `SOTHIS_PROCESSES / N` processes (all cores
+/ N by default) instead of every night using all cores. A failed night does
+not stop the others; the summary at the end lists failures and their logs, and
+re-running the same command resumes them. Memory is the usual limit (a few GB
+per reducing night): start with a small N and increase it while watching RAM.
 
 ## Stages
 
