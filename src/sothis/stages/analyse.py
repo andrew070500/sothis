@@ -257,7 +257,7 @@ class Analysis:
         for dirs in self._obs():
             for name in self._wanted(dirs):
                 src = require(self.spectra / dirs.name / name, "Run the collect step first.")
-                if output_path(src).exists() and not force:
+                if not force and not _outdated(output_path(src), src):
                     continue
                 log.info("preprocess %s/%s", dirs.name, name)
                 try:
@@ -268,6 +268,7 @@ class Analysis:
     def merge(self, force: bool) -> None:
         """Merge each spectrum over all nights into ``spectra/<name>_preprocessed_allspectra.parquet`` (+ csv for planets), velocity-corrected."""
         from ..analysis.merge import merge_folder
+        from ..analysis.preprocess import output_path
 
         nights = [d.name for d in self._obs()]
         for name in self._common_names():
@@ -275,7 +276,9 @@ class Analysis:
             out = self.merged(name)
             # weighted_ccf_refactored.py reads csv only, so planet tables also get a .csv
             want_csv = name != ALL_ROWS
-            if out.exists() and (not want_csv or self.merged(name, ".csv").exists()) and not force:
+            inputs = [output_path(self.spectra / n / name) for n in nights]
+            if not force and not _outdated(out, *inputs) and (
+                    not want_csv or not _outdated(self.merged(name, ".csv"), *inputs)):
                 continue
             frame = self.frame_for(name)
             log.info("merge %s (%s frame)", name, frame)
@@ -347,7 +350,8 @@ class Analysis:
                 if "_anti_" in name:
                     continue  # read by the CCF as the partner of the planet file
                 dest = results / f"{Path(name).stem}_{tag}.ccf"
-                if dest.exists() and not force:
+                if not force and not _outdated(dest, self.merged(name, ".csv"),
+                                               self.merged(anti_name(name), ".csv"), model):
                     continue
                 self._exotic_reference(model)
                 merged = require(self.merged(name, ".csv"), "Run the merge step first.")
@@ -365,7 +369,7 @@ class Analysis:
         from ..analysis.ccf_map import run_ccf_map
 
         dest = self.layout.results / f"ccf_map_{tag}"
-        if (dest / "detection_map.npz").exists() and not force:
+        if not force and not _outdated(dest / "detection_map.npz", self.merged(name), model):
             return
         merged = require(self.merged(name), "Run the merge step first.")
         co = dict(self.a.ccf_options)
@@ -417,7 +421,7 @@ class Analysis:
 
         for ccf in sorted(self.layout.results.glob("*.ccf")):
             png = self.layout.plots / f"{ccf.stem}.png"
-            if png.exists() and not force:
+            if not force and not _outdated(png, ccf):
                 continue
             parts = ccf.stem.rsplit("_", 2)  # <spectrum>_<species>_<vmr>
             plot_ccf(ccf, png, title=parts[-2] if len(parts) == 3 else ccf.stem, show=self.a.show)
@@ -444,6 +448,14 @@ def _tee(logfile: Path):
     logfile.parent.mkdir(parents=True, exist_ok=True)
     with open(logfile, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(_Tee(sys.stdout, fh)):
         yield
+
+
+def _outdated(output: Path, *inputs: Path) -> bool:
+    """True if ``output`` is missing or older than any existing ``inputs`` (so new nights or a new model are picked up)."""
+    if not output.exists():
+        return True
+    newest = max((i.stat().st_mtime for i in inputs if i.exists()), default=0)
+    return newest > output.stat().st_mtime
 
 
 def run_stage(cfg: Config, steps: list[str] | None = None, force: bool = False) -> None:

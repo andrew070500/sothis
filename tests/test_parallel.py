@@ -92,3 +92,37 @@ def test_summary_mode_only_for_several_nights(tmp_path):
     assert not cli._summary_mode(two, cli.build_parser().parse_args(["run", "x.yaml", "-v"]))
     assert cli._summary_mode(one, cli.build_parser().parse_args(["run", "x.yaml", "-q"]))
     assert cli._summary_mode(one, cli.build_parser().parse_args(["extract", "x.yaml", "-j", "2"]))
+
+
+def test_outdated_inputs(tmp_path):
+    import os
+
+    from sothis.stages.analyse import _outdated
+
+    out, a = tmp_path / "out", tmp_path / "a"
+    assert _outdated(out, a)
+    a.write_text("1"); out.write_text("x")
+    os.utime(a, (1000, 1000)); os.utime(out, (2000, 2000))
+    assert not _outdated(out, a)
+    os.utime(a, (3000, 3000))
+    assert _outdated(out, a)
+
+
+def test_crashed_extraction_is_redone(tmp_path, monkeypatch):
+    from sothis.layout import ProjectLayout
+    from sothis.stages import extract
+
+    cfg = _cfg(tmp_path, [{"name": "n1"}])
+    cfg.extract.extraction = "planets"
+    dirs = ProjectLayout(cfg.project).observation("n1")
+    dirs.extr.mkdir(parents=True)
+    (dirs.extr / "cr2res_obs_nodding_trace_wave_A.fits").write_text("")
+    (dirs.extr / "cr2res_util_calib_science_AmB_indiv_1.fits").write_text("")
+    (dirs.root / "postavg_planet_spectrum_bgsub_nomodel_0.dat").write_text("")  # left by a crash
+    (dirs.root / ".extract_planets.running").write_text("")
+    calls = []
+    monkeypatch.setattr(extract, "run", lambda *a, **k: calls.append(a))
+    extract.extract_observation(cfg, dirs)
+    assert len(calls) == 1 and not (dirs.root / ".extract_planets.running").exists()
+    extract.extract_observation(cfg, dirs)  # finished now: skipped
+    assert len(calls) == 1

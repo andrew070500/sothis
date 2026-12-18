@@ -51,11 +51,19 @@ def extract_observation(cfg: Config, dirs: ObservationDirs, force: bool = False)
         )
     obs_num = 2 * len(frames)  # AmB + BmA frames
     for label, em in _jobs(ex):
+        # A marker exists while the script runs and is removed when it succeeds, so
+        # outputs left by a crashed run (e.g. planet 0 written, planet 1 not) are
+        # not mistaken for a finished extraction.
+        running = dirs.root / f".extract_{label}.running"
         done = dirs.all_rows.exists() if label == "all_rows" else bool(dirs.spectra())
+        if done and running.exists():
+            log.info("== extract %s (%s): previous run did not finish; extracting again", dirs.name, label)
+            done = False
         if done and not force:
             log.info("== extract %s (%s): output already there, skipping (use --force)",
                      dirs.name, label)
             continue
+        running.touch()
         log.info("== extract %s (%s): %d A-B pairs, obs_num=%d, -em %s",
                  dirs.name, label, len(frames), obs_num, " ".join(em))
         run(
@@ -72,6 +80,7 @@ def extract_observation(cfg: Config, dirs: ObservationDirs, force: bool = False)
             logfile=dirs.root / "extract.log",
             what=f"{ex.script} ({label})",
         )
+        running.unlink(missing_ok=True)
 
 
 def run_stage(cfg: Config, only: list[str] | None = None, force: bool = False) -> None:

@@ -39,9 +39,19 @@ sothis run betapic.yaml
 sothis status betapic.yaml
 ```
 
-Every stage can be re-run safely. The reduction script restarts at its last
-unfinished recipe (markers in `extr/.reduction_state`); `extract` and
-`analyse` skip outputs that already exist unless `--force` is given.
+Every stage can be re-run safely, so after a failure just run the same
+command again:
+
+- **reduce** restarts each night at its first unfinished stage (markers in
+  `extr/.reduction_state`); finished stages are skipped in seconds.
+- **extract** skips nights whose spectra exist. A night whose extraction
+  crashed part-way (marker `<night>/.extract_<mode>.running` still there) is
+  extracted again from the start.
+- **analyse** skips a step only if its output is newer than its inputs, so
+  newly extracted nights, a new model or re-preprocessed spectra are picked up
+  (merge, CCF and plots are redone as needed).
+
+`--force` redoes finished work regardless.
 
 ## Many nights in parallel
 
