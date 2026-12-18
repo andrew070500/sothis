@@ -166,14 +166,17 @@ class HiRISEReducer(Reducer):
 
 
 class CriresLMReducer(Reducer):
-    """CRIRES+ L/M reduction with the CRIRES_LM workflow (esorex/pyesorex, cr2res, molecfit)."""
+    """CRIRES+ L/M reduction with the CRIRES_LM workflow (esorex, cr2res, molecfit)."""
     name = "crires_lm"
     bands = "CRIRES+ L/M"
     ready = True
 
     def tools(self):
-        """Paths of esorex and pyesorex (None if missing)."""
-        return {t: shutil.which(t) for t in ("esorex", "pyesorex")}
+        """Paths of esorex (and pyesorex, only if SOTHIS_USE_PYESOREX asks for it); None if missing."""
+        names = ["esorex"]
+        if os.environ.get("SOTHIS_USE_PYESOREX", "").lower() in ("1", "true", "yes"):
+            names.append("pyesorex")
+        return {t: shutil.which(t) for t in names}
 
     def reduce(self, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
         """Reduce one observation (see :func:`_crires_lm`)."""
