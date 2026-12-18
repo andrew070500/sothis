@@ -138,3 +138,36 @@ def test_reducer_chosen_per_night(tmp_path):
     assert names == ["crires_lm", "pycrires", "pycrires"]
     cfg.reduce.reducer = "crires_lm"  # global choice still wins over auto
     assert reducer_for(cfg, cfg.observations[1]).name == "crires_lm"
+
+
+def test_eta_uses_stage_kinds(tmp_path, monkeypatch):
+    extr = tmp_path / "extr"
+    extr.mkdir()
+    lines = ["    finish_stage 01 'Create master dark'"] + [
+        f"    finish_stage 16_{i} 'Reduce individual A frame {i:04d}'" for i in range(10)]
+    (extr / "reduce_cals.sh").write_text("\n".join(lines) + "\n")
+    now = [0.0]
+    monkeypatch.setattr(parallel.time, "monotonic", lambda: now[0])
+    p = parallel.Progress("n", extr)
+    p.start("reduce")
+    p.feed("Running stage: Create master dark")
+    now[0] = 600  # dark: 10 min
+    p.feed("Completed stage: Create master dark")
+    p.feed("Running stage: Reduce individual A frame 0000")
+    now[0] = 610  # one frame: 10 s
+    msg = p.feed("Completed stage: Reduce individual A frame 0000")
+    assert msg.endswith("(2/11) · ~2 min left")  # 9 frames x 10 s, not 9 x 5 min
+
+
+def test_finished_reduction_is_skipped(tmp_path):
+    from sothis.layout import ProjectLayout
+    from sothis.stages.reduce import reduction_complete
+
+    cfg = _cfg(tmp_path, [{"name": "2022-04-11_M4368"}])
+    dirs = ProjectLayout(cfg.project).observation("2022-04-11_M4368")
+    (dirs.extr / ".reduction_state").mkdir(parents=True)
+    (dirs.extr / "reduce_cals.sh").write_text("    finish_stage a 'A'\n    finish_stage b 'B'\n")
+    (dirs.extr / ".reduction_state" / "a.done").write_text("")
+    assert not reduction_complete(dirs)
+    (dirs.extr / ".reduction_state" / "b.done").write_text("")
+    assert reduction_complete(dirs)

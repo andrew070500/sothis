@@ -240,10 +240,23 @@ def reducer_for(cfg: Config, obs: Observation, info: dict | None = None,
         raise StepFailed(str(exc)) from None
 
 
+def reduction_complete(dirs: ObservationDirs) -> bool:
+    """True if every stage of the night's reduce_cals.sh has its marker in extr/.reduction_state."""
+    script = dirs.extr / "reduce_cals.sh"
+    state = dirs.extr / ".reduction_state"
+    if not script.exists() or not state.is_dir():
+        return False
+    total = sum(1 for line in script.read_text().splitlines() if line.startswith("    finish_stage "))
+    return total > 0 and len(list(state.glob("*.done"))) >= total
+
+
 def reduce_observation(cfg: Config, obs: Observation, layout: ProjectLayout) -> ObservationDirs:
     """Reduce one observation with the configured reducer and return its folders."""
     dirs, info = resolve(obs, layout)
     reducer = reducer_for(cfg, obs, info)
+    if reducer.name == "crires_lm" and not cfg.reduce.clean and reduction_complete(dirs):
+        log.info("== reduce %s: all stages already done, skipping (use --clean to redo)", dirs.name)
+        return dirs
     log.info("== reduce %s with %s (setting %s)", dirs.name, reducer.name, info["setting"])
     if "summary" in info:
         s = info["summary"]

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -50,6 +51,11 @@ def processes_per_job(jobs: int) -> int:
     return max(1, total // max(1, jobs))
 
 
+def _kind(description: str) -> str:
+    """Stage kind: the description without numbers ('Reduce individual A frame 0012' -> 'Reduce individual A frame')."""
+    return re.sub(r"[\d=,]+", "", description).strip()
+
+
 class Progress:
     """Turns one night's output into short milestone lines with a rough time estimate.
 
@@ -74,18 +80,36 @@ class Progress:
         self.ran = 0  # finished in this run, for the time estimate
         self.t0 = time.monotonic()  # stage start
         self.t_work = None  # first item started in this run
+        self.stages: list[str] = []  # kinds of the reduction stages, in script order
+        self.durations: dict[str, list[float]] = {}  # kind -> durations of finished stages
+        self.t_stage = None
 
     def _load_total(self) -> None:
-        """Number of reduction stages, read from reduce_cals.sh once it exists."""
+        """Read the list of reduction stages (descriptions, in order) from reduce_cals.sh once it exists."""
         script = self.extr / "reduce_cals.sh"
         if not self.total and script.exists():
-            self.total = script.read_text().count("    finish_stage ")
+            self.stages = []
+            for line in script.read_text().splitlines():
+                if line.startswith("    finish_stage "):
+                    try:
+                        self.stages.append(_kind(shlex.split(line)[2]))
+                    except (ValueError, IndexError):
+                        self.stages.append("?")
+            self.total = len(self.stages)
 
     def _eta(self) -> str:
-        """`` · ~N min left`` from the average time per item finished in this run (empty if unknown)."""
-        if not (self.total and self.ran and self.t_work) or self.done >= self.total:
+        """`` · ~N min left``. Reduction: remaining stages timed like finished stages of the same
+        kind (e.g. 'Reduce individual A frame'), others like the average finished stage;
+        extraction: average time per finished frame. Empty if nothing is known yet."""
+        if not (self.total and self.ran) or self.t_work is None or self.done >= self.total:
             return ""
-        left = (time.monotonic() - self.t_work) / self.ran * (self.total - self.done) / 60
+        average = (time.monotonic() - self.t_work) / self.ran
+        if self.stages and self.durations:
+            by_kind = {k: sum(v) / len(v) for k, v in self.durations.items()}
+            fallback = sum(sum(v) for v in self.durations.values()) / sum(len(v) for v in self.durations.values())
+            left = sum(by_kind.get(k, fallback) for k in self.stages[self.done:]) / 60
+        else:
+            left = average * (self.total - self.done) / 60
         return f" · ~{left:.0f} min left" if left >= 1 else " · <1 min left"
 
     def _count(self) -> str:
@@ -100,10 +124,14 @@ class Progress:
             return None
         if line.startswith("Running stage:"):
             self._load_total()
+            self.t_stage = time.monotonic()
             if self.t_work is None:
-                self.t_work = time.monotonic()
+                self.t_work = self.t_stage
             return None
         if line.startswith("Completed stage:"):
+            if self.t_stage is not None:
+                kind = _kind(line.split(":", 1)[1])
+                self.durations.setdefault(kind, []).append(time.monotonic() - self.t_stage)
             self.done += 1
             self.ran += 1
             return f"{line.split(':', 1)[1].strip()}{self._count()}{self._eta()}"
