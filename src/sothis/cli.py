@@ -112,7 +112,7 @@ def cmd_status(args) -> int:
 
     cfg = _load(args, logfile=False)
     layout = ProjectLayout(cfg.project)
-    print(f"{'observation':24} {'stages':>8} {'A-B':>5} {'spectra':>8} {'all-rows':>9}")
+    print(f"{'observation':24} {'stages':>9} {'A-B':>5} {'spectra':>8} {'all-rows':>9}")
     for obs in cfg.observations:
         try:
             dirs, _ = resolve(obs, layout)
@@ -120,9 +120,13 @@ def cmd_status(args) -> int:
             print(f"{str(obs.raw or obs.name):24} {exc}")
             continue
         state = dirs.extr / ".reduction_state"
-        stages = len(list(state.glob("*.done"))) if state.is_dir() else 0  # one marker per finished stage
+        done = len(list(state.glob("*.done"))) if state.is_dir() else 0  # one marker per finished stage
+        script = dirs.extr / "reduce_cals.sh"
+        total = sum(1 for ln in script.read_text().splitlines() if ln.startswith("    finish_stage ")) \
+            if script.exists() else 0
+        stages = f"{done}/{total}" if total else str(done)
         rows = "yes" if dirs.all_rows.exists() else "-"
-        print(f"{dirs.name:24} {stages:>8} {len(dirs.frame_differences()):>5} {len(dirs.spectra()):>8} {rows:>9}")
+        print(f"{dirs.name:24} {stages:>9} {len(dirs.frame_differences()):>5} {len(dirs.spectra()):>8} {rows:>9}")
     return 0
 
 
