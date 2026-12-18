@@ -84,3 +84,15 @@ def test_generator_uses_runner(monkeypatch):
 
     src = (Path(pyrecipe.__file__).parent / "workflow" / "src" / "make_calibration_sofs_patched.py").read_text()
     assert "sothis.adapters.crires_lm.pyrecipe" in src
+
+
+def test_bpm_order_method_and_msg_indent():
+    recipe = pyrecipe.load_recipe("cr2res_util_bpm_create")
+    recipe.parse_parameters({"bpm_method": "ORDER"})
+    assert recipe.parameters["bpm_method"].value == "ORDER"
+    pyrecipe.load_recipe("cr2res_util_slit_curv_sky")
+    msg = sys.modules["cpl"].core.Msg
+    start = msg.get_config()["indent"]
+    msg.increase_indent()
+    assert msg.get_config()["indent"] == start + 1
+    msg.decrease_indent()

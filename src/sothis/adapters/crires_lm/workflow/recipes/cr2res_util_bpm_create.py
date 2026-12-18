@@ -54,7 +54,7 @@ class cr2res_util_bpm_create(PyRecipe, CR2RES_RECIPE):
                     context="cr2res_util_bpm_create",
                     description="Algorithm to use for the creation of the BPM",
                     default="LOCAL",
-                    alternatives=("LOCAL", "GLOBAL", "NOLIGHTROWS"),
+                    alternatives=("LOCAL", "GLOBAL", "NOLIGHTROWS", "ORDER"),
                 ),
                 ParameterValue(
                     name="bpm_value",

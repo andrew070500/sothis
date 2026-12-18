@@ -10,7 +10,7 @@ and one config file per target.
 ```bash
 git clone https://github.com/andrew070500/sothis.git && cd sothis
 python3 -m venv ~/venvs/sothis && source ~/venvs/sothis/bin/activate   # Python >= 3.11; conda also works
-pip install -e ".[all]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries   # ESO index: pyesorex; or only what you need: .[crires_lm], .[extract], .[analyse]
+pip install -e ".[all]"          # or only what you need: .[crires_lm], .[extract], .[analyse]
 ```
 
 Full setup (ESO tools, patched molecfit, container, petitRADTRANS):
@@ -21,12 +21,12 @@ Choose the reducer in the config (`reduce: reducer:`):
 
 | reducer | data | status | needs | spectra made by |
 |---|---|---|---|---|
-| `crires_lm` | CRIRES+ L/M | works | esorex + cr2res + molecfit, pyesorex | `sothis extract` (PSF subtraction) |
+| `crires_lm` | CRIRES+ L/M | works | esorex + cr2res + molecfit | `sothis extract` (PSF subtraction) |
 | `pycrires` | CRIRES+ K/H/J | works, being tested | pycrires in its own env; set `pycrires: python:` | the reducer itself (extract is skipped) |
 | `hirise` | HiRISE H band | planned | | |
 
 `sothis reduce` with `crires_lm` also needs ESO's `esorex` with the cr2res and molecfit
-recipes, plus `pyesorex`. `sothis check` says what is missing.
+recipes (pyesorex/pycpl are not needed). `sothis check` says what is missing.
 
 ## Use
 

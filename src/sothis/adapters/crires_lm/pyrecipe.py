@@ -36,12 +36,24 @@ class Msg:
 
     level = "info"
     _order = {"debug": 0, "info": 1, "warning": 2, "error": 3}
+    _config = {"indent": 0}
+
+    @classmethod
+    def get_config(cls) -> dict:
+        """Message settings (only ``indent`` is used)."""
+        return dict(cls._config)
+
+    @classmethod
+    def set_config(cls, **kwargs) -> None:
+        """Change message settings, e.g. ``indent``."""
+        cls._config.update(kwargs)
 
     @classmethod
     def _emit(cls, level: str, component: str, message: str) -> None:
         """Print ``message`` if ``level`` is at or above the current level."""
         if cls._order[level] >= cls._order.get(cls.level, 1):
-            print(f"[{level.upper():>7}] {component}: {message}", file=sys.stderr, flush=True)
+            pad = "  " * max(0, int(cls._config.get("indent", 0)))
+            print(f"[{level.upper():>7}] {component}: {pad}{message}", file=sys.stderr, flush=True)
 
     @classmethod
     def debug(cls, component: str, message: str) -> None:

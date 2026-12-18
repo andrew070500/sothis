@@ -29,29 +29,18 @@ If the machine's `python3` is older than 3.11, get a newer interpreter from
 the module system (`module load python/3.12`), `pyenv`, or `uv`
 (`uv venv --python 3.12 ~/venvs/sothis`).
 
-`pyesorex` (and its dependency `pycpl`) are not on PyPI but on ESO's own
-package index, so the `crires_lm` extra (and `all`) needs that index:
-
-```bash
-pip install -e ".[all]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries
-```
-
-Without it pip stops with "No matching distribution found for pyesorex".
-`pycpl` is compiled against ESO's CPL C library, version **7.4 or newer**,
-which must be installed first (see section 2; point the build to it with
-`CPLDIR=<prefix>` if it is not in `/usr`). Older system packages (e.g. CPL
-7.3.2 on some Linux distributions) fail with "Found unsuitable version".
-On a machine that will only run `extract` and `analyse`, skip it:
-
-```bash
-pip install -e ".[extract,analyse]"
-```
+The CRIRES_LM workflow's own Python recipes (sky combination, bad-pixel maps,
+slit curvature, molecfit preparation) run through SOTHIS's built-in runner,
+so ESO's `pyesorex` and `pycpl` (which need CPL >= 7.4 and ESO's package
+index) are **not** required. To use pyesorex anyway, install it with
+`pip install -e ".[pyesorex]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries`
+and set `SOTHIS_USE_PYESOREX=1`.
 
 The extras can also be installed separately:
 
 | extra | for | packages |
 |---|---|---|
-| `crires_lm` | `sothis reduce` with the CRIRES+ L/M reducer | pyesorex |
+| `crires_lm` | `sothis reduce` with the CRIRES+ L/M reducer | scikit-image (plus esorex, installed separately) |
 | `extract` | `sothis extract` (PSF subtraction, planet positions) | pandas, lmfit, h5py, orbitize |
 | `analyse` | `sothis analyse` (models, CCF) | pandas, petitRADTRANS, pybaselines, pyperclip, PyAstronomy, astroquery, pyarrow |
 | `dev` | tests and linting | pytest, black, ruff, pre-commit |
