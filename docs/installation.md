@@ -29,6 +29,16 @@ If the machine's `python3` is older than 3.11, get a newer interpreter from
 the module system (`module load python/3.12`), `pyenv`, or `uv`
 (`uv venv --python 3.12 ~/venvs/sothis`).
 
+`pyesorex` (and its dependency `pycpl`) are not on PyPI but on ESO's own
+package index, so the `crires_lm` extra (and `all`) needs that index:
+
+```bash
+pip install -e ".[all]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries
+```
+
+Without it pip stops with "No matching distribution found for pyesorex".
+`pycpl` also needs ESO's CPL C library installed first (see section 2).
+
 The extras can also be installed separately:
 
 | extra | for | packages |

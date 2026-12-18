@@ -10,7 +10,7 @@ and one config file per target.
 ```bash
 git clone https://github.com/andrew070500/sothis.git && cd sothis
 python3 -m venv ~/venvs/sothis && source ~/venvs/sothis/bin/activate   # Python >= 3.11; conda also works
-pip install -e ".[all]"          # or only what you need: .[crires_lm], .[extract], .[analyse]
+pip install -e ".[all]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries   # ESO index: pyesorex; or only what you need: .[crires_lm], .[extract], .[analyse]
 ```
 
 Full setup (ESO tools, patched molecfit, container, petitRADTRANS):
