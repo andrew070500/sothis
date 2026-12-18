@@ -826,8 +826,13 @@ def _write_shell(
 
     # Pipeline command-line interfaces.
     esorex = "esorex"
-    pyesorex = "pyesorex"
     python = "python"
+    # The CRIRES_LM Python recipes run through SOTHIS's pure-Python runner
+    # (no pycpl / CPL >= 7.4 needed); SOTHIS_USE_PYESOREX=1 uses ESO's pyesorex.
+    if os.environ.get("SOTHIS_USE_PYESOREX", "").lower() in ("1", "true", "yes"):
+        pyesorex = "pyesorex"
+    else:
+        pyesorex = f"{python} -m sothis.adapters.crires_lm.pyrecipe"
 
     # Utility scripts distributed with the package.
     semidark_script = python_cmd_dir / "semidark.py"

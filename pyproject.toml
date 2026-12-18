@@ -52,8 +52,15 @@ dev = [
     "pre-commit",
 ]
 
-crires_lm=[
-    "pyesorex"
+# CRIRES+ L/M reduction: needs esorex with the cr2res and molecfit recipes
+# (installed separately); the Python recipes run without pyesorex/pycpl.
+crires_lm = [
+    "scikit-image",
+]
+# Optional: run the CRIRES_LM Python recipes with ESO's pyesorex instead
+# (SOTHIS_USE_PYESOREX=1); needs CPL >= 7.4 and ESO's package index.
+pyesorex = [
+    "pyesorex",
 ]
 
 # PSF subtraction (sothis extract) and whereistheplanet

@@ -7,6 +7,7 @@ import platform
 
 
 import os
+import sys
 import shutil
 import subprocess
 
@@ -30,7 +31,8 @@ class CRIRESLMEnvironment(Environment):
         """Check everything the CRIRES_LM reduction needs and print the report.
 
         Workflow files, esorex, the cr2res and molecfit recipes, the molecfit
-        backend for this platform, pyesorex and the CRIRES_LM recipes it must load.
+        backend for this platform and the CRIRES_LM Python recipes (run by
+        SOTHIS's own runner, or by pyesorex with ``SOTHIS_USE_PYESOREX=1``).
         Also sets ``PYESOREX_PLUGIN_DIR``. Returns an :class:`EnvironmentReport`.
         """
         report = EnvironmentReport()
@@ -210,7 +212,7 @@ class CRIRESLMEnvironment(Environment):
         molecfit_dir = self._find_molecfit_recipe_dir()
         if molecfit_dir:
             plugin_dirs.append(molecfit_dir)
-        else:
+        elif self._use_pyesorex():
             report.add_error(
                 "Could not locate the MOLECFIT recipe directory. "
                 "If it's installed via Homebrew, check 'brew --prefix esopipe-molecfit-recipes'. "
@@ -289,44 +291,36 @@ class CRIRESLMEnvironment(Environment):
         return None
  
 
+    @staticmethod
+    def _use_pyesorex():
+        """True if ``SOTHIS_USE_PYESOREX`` asks for ESO's pyesorex instead of SOTHIS's recipe runner."""
+        return os.environ.get("SOTHIS_USE_PYESOREX", "").lower() in ("1", "true", "yes")
+
     def _check_pyesorex(self, report):
-        """Error if pyesorex is missing or fails to start."""
-        if shutil.which("pyesorex", path=self.runtime_env().get("PATH")) is None:
-
-            report.add_error(
-                "pyesorex is not installed."
-            )
-
-            return
-
-
-        result = subprocess.run(
-            ["pyesorex", "--recipes"],
-            capture_output=True,
-            text=True,
-        )
-
-        if result.returncode != 0:
-
-            report.add_error(
-                "pyesorex failed to start."
-            )
-
-            return
-
-        else:
+        """Check the runner of the CRIRES_LM Python recipes (SOTHIS's own, or pyesorex if requested)."""
+        if not self._use_pyesorex():
             report.add_pass(
-                "pyesorex is installed and it works."
+                "CRIRES_LM Python recipes run with SOTHIS's runner (no pyesorex/pycpl needed)."
             )
+            return
 
+        if shutil.which("pyesorex", path=self.runtime_env().get("PATH")) is None:
+            report.add_error("pyesorex is not installed.")
+            return
+
+        result = subprocess.run(["pyesorex", "--recipes"], capture_output=True, text=True)
+        if result.returncode != 0:
+            report.add_error("pyesorex failed to start.")
+        else:
+            report.add_pass("pyesorex is installed and it works.")
 
     def _check_pyesorex_recipes(self, report):
-        """Error if pyesorex does not load the CRIRES_LM Python recipes."""
-        result = subprocess.run(
-            ["pyesorex", "--recipes"],
-            capture_output=True,
-            text=True,
-        )
+        """Error if the CRIRES_LM Python recipes cannot be listed by their runner."""
+        if self._use_pyesorex():
+            cmd = ["pyesorex", "--recipes"]
+        else:
+            cmd = [sys.executable, "-m", "sothis.adapters.crires_lm.pyrecipe", "--recipes"]
+        result = subprocess.run(cmd, capture_output=True, text=True)
 
         required = [
             "cr2res_util_bpm_create_from_extract",
@@ -336,25 +330,13 @@ class CRIRESLMEnvironment(Environment):
             "cr2res_wave_molecfit_apply",
             "cr2res_wave_molecfit_prepare",
         ]
-
-        missing = [
-            r for r in required
-            if r not in result.stdout
-        ]
-
+        missing = [r for r in required if r not in result.stdout.split()]
         if missing:
-
-            report.add_error(
-                f"pyesorex's CRIRES_LM recipes are not loaded: {missing}"
-            )
-
+            report.add_error(f"CRIRES_LM recipes are not loaded: {missing}")
         else:
+            report.add_pass("CRIRES_LM Python recipes are all available.")
 
-            report.add_pass(
-                "pyesorex's CRIRES_LM recipes are all loaded."
-            )
-            
-            
+
     # ---------------------------------------------------------
     # Set env for molecfit 
     # --------------------------------------------------------- 
