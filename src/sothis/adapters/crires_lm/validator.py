@@ -108,21 +108,27 @@ class CRIRESLMValidator:
         
     
     def _check_abba(self, report, A, B):
-        """Warn if the number of A or B nods is odd."""
+        """Warn if the number of A or B nods is odd, or if A and B differ."""
+        problems = False
         if len(A) % 2 != 0:
-            report.add_warning(
-                "Odd number of A nods."
-            )
-    
+            report.add_warning("Odd number of A nods.")
+            problems = True
+
         if len(B) % 2 != 0:
+            report.add_warning("Odd number of B nods.")
+            problems = True
+
+        if A and B and len(A) != len(B):
             report.add_warning(
-                "Odd number of B nods."
+                f"Unequal number of nods: {len(A)} A and {len(B)} B "
+                "(pairwise A-B subtraction needs the same number)."
             )
-            
-        else:
-            report.add_pass("Even nodding position A and B.")   
-            
-            
+            problems = True
+
+        if not problems:
+            report.add_pass("Even and equal nodding positions A and B.")
+
+
     def _check_flat_settings(self, dataset, report):
         """Warn if the flats have several NDITs or exposure times."""
         flats = [f for f in dataset if f.is_flat]
@@ -249,8 +255,8 @@ class CRIRESLMValidator:
 
 
     def _check_fix(self, dataset, report):
-        """Suggest ``RawDataset.fix()`` when there is more than one warning."""
-        if len(report.warnings) > 1:
+        """Suggest ``RawDataset.fix()`` when there is any warning."""
+        if report.warnings:
             report.suggest_fix("Fix the dataset before reducing it: run RawDataset.fix()")
                  
             
@@ -288,27 +294,30 @@ class CRIRESLMValidator:
             
 
     def _fix_abba(self, dataset, actions):
-        """Remove the last A (B) nod frame when the A (B) count is odd."""
-        science_A = [
-            f for f in dataset.files
-            if f.nod_position == "A"
-        ]
-        
-        science_B = [
-            f for f in dataset.files
-            if f.nod_position == "B"
-        ]
-        
-        if len(science_A) % 2 != 0:
-            dataset.files.remove(science_A[-1])
-            actions.append("Removed last A nod.")
+        """Make the A and B nod counts equal and even by dropping the latest extra frames.
 
-        if len(science_B) % 2 != 0:
-            dataset.files.remove(science_B[-1])
-            actions.append("Removed last B nod.")
-            
+        Files are in time order (sorted by name), so the frames removed are the
+        last ones of the night that have no partner for pairwise subtraction.
+        """
+        science_A = [f for f in dataset.files if f.nod_position == "A"]
+        science_B = [f for f in dataset.files if f.nod_position == "B"]
+
+        keep = min(len(science_A), len(science_B))
+        keep -= keep % 2
+
+        for label, frames in (("A", science_A), ("B", science_B)):
+            extra = frames[keep:]
+            for f in extra:
+                dataset.files.remove(f)
+            if extra:
+                names = ", ".join(f.path.name for f in extra)
+                actions.append(
+                    f"Removed the last {len(extra)} {label} nod(s) so A and B pair up "
+                    f"({keep} each): {names}"
+                )
+
         return actions
-            
+
 
     def _fix_target(self, dataset, actions):
         """Ask once which science target to keep when there are several, and drop the others."""

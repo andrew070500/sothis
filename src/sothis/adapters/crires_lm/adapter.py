@@ -47,7 +47,7 @@ class CRIRESLMAdapter(Adapter):
 
         
     def reduce(self, dataset, **kwargs):
-        """Validate (and fix, if there is more than one warning), check the
+        """Validate (and fix, if there are warnings), check the
         environment, sort the raw frames, write ``reduce_cals.sh`` and run it.
         Raises RuntimeError if validation fails.
         """
@@ -57,7 +57,7 @@ class CRIRESLMAdapter(Adapter):
             raise RuntimeError(
                 "Dataset did not pass validation."
             )
-        if len(report.warnings) > 1:
+        if report.warnings:
             print("")
             print("Dataset has some warnings")
             dataset = self.fix(dataset)

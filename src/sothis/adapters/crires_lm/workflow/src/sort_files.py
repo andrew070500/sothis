@@ -21,7 +21,13 @@ def sort_files(dataset, output):
         for f in dataset.files
     }
 
-    xml_files = glob(str(dataset.path / "*.xml"))
+    xml_files = sorted(glob(str(dataset.path / "*.xml")))
+
+    # Start from an empty raw folder once; every XML adds its frames to it.
+    directory = output / "raw"
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    copied = 0
 
     for xml in tqdm(xml_files, desc="XML"):
 
@@ -54,29 +60,23 @@ def sort_files(dataset, output):
                 break
 
 
-        directory = (
-            output /
-            "raw"
-        )
-        
-        shutil.rmtree(directory, ignore_errors=True)
-        directory.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-
         for name in names:
-            shutil.copyfile(
-                name,
-                directory / name.name
-            )
+            target = directory / name.name
+            if not target.exists():
+                shutil.copyfile(name, target)
+                copied += 1
 
         shutil.copyfile(
             xml,
             directory / Path(xml).name
         )
 
+
+    if copied == 0:
+        raise FileNotFoundError(
+            f"No frames listed in the ESO XML files of {dataset.path} survived "
+            "validation; nothing to reduce."
+        )
 
     return Path(directory)
     
