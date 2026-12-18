@@ -1,0 +1,27 @@
+# Linux molecfit runtime for SOTHIS's crires_lm reducer.
+#
+# molecfit_model (telluriccorr 4.3.3, Homebrew) loops forever inside
+# mf_convolution on macOS ARM when FIT_WLC=1. This image runs the same recipe
+# from ESO's official Fedora RPMs instead.
+#
+# ESO only publishes x86_64 RPMs, so on Apple silicon build/run with
+#   --platform linux/amd64   (Rosetta in the podman machine).
+#
+# Build:
+#   podman build --platform linux/amd64 -t sothis-crires-lm-molecfit:latest \
+#       src/sothis/adapters/crires_lm/container
+# Run (what reduce_cals.sh does, from extr/):
+#   podman run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
+#       sothis-crires-lm-molecfit:latest \
+#       esorex --recipe-config=molecfit_model.rc molecfit_model molecfit_model.sof
+
+FROM --platform=linux/amd64 registry.fedoraproject.org/fedora:42
+
+RUN dnf -y install dnf-plugins-core \
+ && dnf config-manager addrepo \
+        --from-repofile=https://ftp.eso.org/pub/dfs/pipelines/repositories/stable/fedora/esorepo.repo \
+ && dnf -y install esorex esopipe-molecfit-recipes \
+ && dnf clean all
+
+WORKDIR /work
+CMD ["esorex", "--recipes"]

@@ -1,0 +1,25 @@
+# SOTHIS: molecfit image with a patched telluriccorr 4.3.3.
+# Built on top of the clean image (Containerfile -> sothis-crires-lm-molecfit:latest).
+# The patch replaces the gap-fill while loop in src/mf_convolution.c, which never
+# terminates when a wavelength-correction trial step shifts the model grid off a
+# chip (see docs/known_issues.md).
+#   podman build --platform linux/amd64 -f Containerfile.patched \
+#       -t sothis-crires-lm-molecfit:patched .
+FROM localhost/sothis-crires-lm-molecfit:latest
+RUN dnf -y install gcc make patch cpl-devel cfitsio-devel && dnf clean all
+WORKDIR /build
+ADD https://ftp.eso.org/pub/dfs/pipelines/libraries/telluriccorr/telluriccorr-4.3.3.tar.gz /build/
+COPY telluriccorr-4.3.3-sothis.patch /build/
+RUN echo "dffc4ef40d7d279f11ab402fc711724b3fd52412331b0baffb6ccf100d3b39d3  telluriccorr-4.3.3.tar.gz" | sha256sum -c - \
+ && tar -xzf telluriccorr-4.3.3.tar.gz \
+ && cd telluriccorr-4.3.3 && patch -p0 < ../telluriccorr-4.3.3-sothis.patch \
+ && ./configure --prefix=/opt/telluriccorr-patched --with-cpl=/usr \
+ && make -j"$(nproc)" && make install \
+ && cd / && rm -rf /build
+# The patched library is picked before the RPM one in /usr/lib64.
+ENV LD_LIBRARY_PATH=/opt/telluriccorr-patched/lib
+# The patched build's compiled-in paths point to its own prefix; use the RPM's
+# LBLRTM/LNFL binaries (/usr/bin) and molecfit data (/usr/share/molecfit/data).
+ENV TELLURICCORRDIR=/usr
+ENV TELLURICCORRDIR_DATA=/usr/share/molecfit/data
+WORKDIR /work

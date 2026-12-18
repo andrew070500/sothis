@@ -1,0 +1,150 @@
+# Using SOTHIS
+
+SOTHIS turns an ESO CRIRES+ download into planet spectra and cross-correlation
+results with one command per stage. Everything about a target lives in one YAML
+file (see [configuration.md](configuration.md)); every command takes that file.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `sothis init <config>` | writes a commented example config to fill in |
+| `sothis check <config>` | reads the FITS headers, checks inputs, tools and the config; runs nothing |
+| `sothis status <config>` | shows how far each observation got |
+| `sothis reduce <config>` | reduces the raw frames with the reducer chosen in the config |
+| `sothis extract <config>` | stellar PSF subtraction and extraction of planet / slit-row spectra |
+| `sothis analyse <config>` | preprocess, merge, build models, cross-correlate, plot |
+| `sothis run <config>` | `reduce`, then `extract`, then `analyse`, skipping finished work |
+
+Options:
+
+| option | commands | meaning |
+|---|---|---|
+| `--only OBS [OBS ...]` | reduce, extract, run | only these observation folders (e.g. `2022-04-11_M4368`) |
+| `--clean` | reduce | delete the `raw/` and `extr/` folders SOTHIS made and start again (your ESO download is never touched) |
+| `--force` | extract, analyse | redo work whose outputs already exist |
+| `--steps STEP [...]` | analyse | run only these analysis steps (always in pipeline order) |
+| `-v`, `--verbose` | all | more log output |
+| `--version` | | print the version |
+
+Exit codes: 0 success, 2 config or step error, 130 interrupted.
+
+## A first run
+
+```bash
+sothis init betapic.yaml        # edit project, observations, planets, models
+sothis check betapic.yaml       # fix whatever it reports
+sothis run betapic.yaml
+sothis status betapic.yaml
+```
+
+Every stage can be re-run safely. The reduction script restarts at its last
+unfinished recipe (markers in `extr/.reduction_state`); `extract` and
+`analyse` skip outputs that already exist unless `--force` is given.
+
+## Stages
+
+### 1. reduce
+
+**`crires_lm`** (CRIRES+ L and M bands). SOTHIS validates the download (target,
+setting, A/B nodding pairs, matching darks), copies the frames it needs into
+`<night>/raw`, writes the calibration SOF files and a restartable
+`extr/reduce_cals.sh`, and runs it: darks, flats, trace and wavelength
+calibration, nodding extraction and molecfit wavelength correction. The
+per-frame `cr2res_util_calib_science_*_indiv_*.fits` products that the PSF
+subtraction needs are made here. The log is `extr/reduction.log`.
+
+If the download has an odd number of A/B frames or darks that do not match the
+science DIT, `sothis check` reports it and the reduction applies the same fix
+the validator offers (drops the unpaired frame, keeps darks with matching DIT
+but different NDIT with a warning).
+
+**`pycrires`** (K/H/J). Runs pycrires in its own Python environment
+(`pycrires: python:` in the config). pycrires extracts the spectra itself, so
+`sothis extract` is skipped for this reducer.
+
+### 2. extract
+
+Runs `sothis/extraction/PSF_subtraction_all_rows.py` in each night's `extr/`
+folder. It models and subtracts the stellar PSF frame by frame and extracts:
+
+- **`planets`**: an optimally extracted spectrum at each planet's predicted
+  separation (from `whereistheplanet`) and one at the mirrored position on the
+  other side of the star (the "anti" spectrum, used as a noise reference);
+- **`all_rows`** (default): one spectrum per slit row, for a blind search and
+  detection maps;
+- **`both`**.
+
+Outputs, in the night folder: `postavg_planet_spectrum_bgsub_nomodel_<i>.dat`
+and `postavg_planet_spectrum_bgsub_anti_nomodel_<i>.dat` (planet `i`), and
+`postavg_spectra_all_rows_bgsub_nomodel.dat` (all rows, with the row offset
+`rho_px` as the fifth column). Some fit warnings per night are normal; see
+[known_issues.md](known_issues.md#expected-warnings-during-psf-subtraction).
+
+### 3. analyse
+
+`sothis analyse` runs these steps in order; `--steps` picks a subset.
+
+| step | what it does | output |
+|---|---|---|
+| `collect` | links each night's extracted spectra into the project | `spectra/<night>/` |
+| `tellurics` | only with `cut_tellurics: true`: finds telluric lines in the stellar spectrum | `stars/<night>/` |
+| `preprocess` | splits each spectrum into chunks at wavelength gaps, crops chunk edges, sigma-clips outliers, drops spectra with too few points (and cuts the telluric lines, if asked) | `spectra/<night>/*_preprocessed.csv` |
+| `merge` | applies the velocity correction and merges all nights | `spectra/*_allspectra.parquet` (planets also `.csv`) |
+| `model` | builds petitRADTRANS templates for `models:` entries given as species + VMR | `models/prt-flux_*.csv` |
+| `ccf` | weighted cross-correlation of every spectrum with every model | `results/<spectrum>_<species>_<vmr>.ccf`; `results/ccf_map_<species>_<vmr>/` for all rows |
+| `plot` | CCF plots and the all-rows detection map | `plots/` |
+
+**Velocity frames.** Planet spectra are shifted to the planet's rest frame
+(barycentric + systemic + planet orbital velocity). All-rows spectra are a
+blind search, so by default (`all_rows_frame: system`) only the barycentric and
+systemic velocities are removed: a CCF peak at 0 km/s is the star, a peak
+elsewhere is a candidate planet. `all_rows_frame: planet` applies the first
+planet's velocity as well.
+
+**Planet vs anti.** For planet spectra the plain file is the planet and the
+`_anti_` file is the noise reference; the reported S/N uses the anti CCF
+(`ccf_options: anti_SNR: true`). For all rows each row uses its mirror row
+about the star as its anti spectrum.
+
+**Models.** A model entry is either a ready csv (`file`) or `species` + `vmr`
+to build with `create_model_prt.py` (petitRADTRANS, needs its opacity data).
+Built models are cached in `models/` and reused.
+
+## Project layout
+
+```
+<project>/
+  2022-04-05_M4368/            one folder per night + setting (name from FITS headers)
+    raw/                       the frames used, copied from your ESO download
+    extr/                      reduction products, reduce_cals.sh, reduction.log
+    postavg_*.dat, extract.log planet, anti and all-rows spectra
+  spectra/<night>/             links to the extracted spectra + *_preprocessed.csv
+  spectra/*_allspectra.parquet merged over nights (planets: also .csv)
+  stars/<night>/               stellar spectrum and telluric mask (cut_tellurics only)
+  models/                      petitRADTRANS templates
+  results/                     .ccf files; ccf_map_<species>_<vmr>/ (all rows)
+  plots/  logs/
+```
+
+Observation folders are named `<UT date of the first science frame>_<setting>`.
+
+## Environment variables
+
+| variable | effect |
+|---|---|
+| `SOTHIS_PROCESSES` | caps the worker processes of the PSF subtraction and of the all-rows CCF map (default: number of cores) |
+| `MOLECFIT_BACKEND`, `MF_WLC_MAX` | set from the config while the reduction runs; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
+| `MOLECFIT_PATCHED_LIB`, `MOLECFIT_IMAGE`, `CONTAINER_ENGINE` | where the patched molecfit library / container image is |
+
+## Running the scripts by hand
+
+The science scripts in `src/sothis/extraction/` and
+`src/sothis/analysis/scripts/`, and `python -m sothis.analysis.preprocess` /
+`merge`, can be run without the `sothis` command; each module's docstring shows
+its command line. The functions are importable too, for example:
+
+```python
+from sothis.analysis.merge import merge_folder
+from sothis.analysis.ccf_map import run_ccf_map
+```

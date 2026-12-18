@@ -1,0 +1,111 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "sothis"
+version = "0.2.0.dev0"
+description = "Self-luminous exoplanets Observed Through High-contrast Imaging and high-resolution Spectroscopy"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.11"
+
+authors = [
+    {name = "Andrea Barone"},
+]
+
+keywords = [
+    "astronomy",
+    "exoplanets",
+    "spectroscopy",
+    "CRIRES+",
+    "HCHR",
+    "high-resolution spectroscopy",
+]
+
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
+
+
+dependencies = [
+    "numpy",
+    "scipy",
+    "astropy",
+    "matplotlib",
+    "PyYAML",
+    "tqdm",
+]
+
+
+[project.optional-dependencies]
+
+dev = [
+    "pytest",
+    "black",
+    "ruff",
+    "pre-commit",
+]
+
+crires_lm=[
+    "pyesorex"
+]
+
+# PSF subtraction (sothis extract) and whereistheplanet
+extract = [
+    "pandas",
+    "lmfit",
+    "h5py",
+    "orbitize",
+]
+
+# analysis scripts (sothis analyse)
+analyse = [
+    "pandas",
+    "petitRADTRANS",
+    "pybaselines",
+    "pyperclip",
+    "PyAstronomy",
+    "astroquery",
+    "pyarrow",
+]
+
+all = ["sothis[crires_lm,extract,analyse]"]
+
+
+[project.scripts]
+sothis = "sothis.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+
+[tool.setuptools.package-data]
+sothis = [
+    "data/*.yaml",
+    "extraction/**/*",
+    "analysis/scripts/*.py",
+    "adapters/crires_lm/workflow/**/*",
+    "adapters/crires_lm/molecfit_patched/*.sh",
+    "adapters/crires_lm/molecfit_patched/*.patch",
+    "adapters/crires_lm/container/**/*",
+    "adapters/pycrires/*.py",
+]
+
+
+[tool.black]
+line-length = 88
+
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"

@@ -1,0 +1,145 @@
+--- src/mf_convolution.c.orig
++++ src/mf_convolution.c
+@@ -343,61 +343,57 @@
+             mf_convolution_rebin(extmodspec_2, MF_COL_IN_LAMBDA, MF_COL_MOD_LAMBDA,rangechip, MF_COL_IN_LAMBDA, MF_COL_LAMBDA_0);
+ 
+             int nonzero 	       = cpl_table_and_selected_double(extmodspec_2, MF_COL_MOD_LAMBDA, CPL_NOT_EQUAL_TO, 0.);
+-
+-            while (nonzero != (int)nsel_r){
+-            	//Find rows to fill in manually
+-                //cpl_msg_info(cpl_func,"There are missing mlambda rows in chip %d for %d rows out of %d rows ", (int)chip, nonzero, (int)nsel_r);
+-                cpl_array *nzeros = cpl_table_where_selected(extmodspec_2);
+-                cpl_array *non_zero_rows     = cpl_array_cast(nzeros, CPL_TYPE_INT);
+-                cpl_array_delete(nzeros);
+-                cpl_table_unselect_all(extmodspec_2);
+-                cpl_table_and_selected_double(extmodspec_2, MF_COL_MOD_LAMBDA, CPL_EQUAL_TO, 0.);
+-
+-                cpl_array *zeros = cpl_table_where_selected(extmodspec_2);
+-                //cpl_array *zero_idx     = cpl_array_cast(nzeros, CPL_TYPE_INT);
+-                cpl_array_delete(zeros);
+-
+-                //cpl_table_select_all(extmodspec_2);
+-
+-                // Find dispersion value
+-                double disp = 0. ;
+-                double start_val = 0. ;
+-                int start_row= cpl_array_get_int(non_zero_rows, 0, NULL) ;
+-                int dir = 1. ;
+-
+-				if (start_row==0){
+-					dir = 1;
+-					start_row = cpl_array_get_int(non_zero_rows, nonzero-dir, NULL);
+-					start_val = cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row, NULL);
+-				}
+-				else {
+-					dir = -1;
+-					start_val = cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row, NULL);
+-				}
+-				disp  = fabs(start_val - cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row-dir, NULL));
+-
+-				double disp_check = fabs(cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row-dir, NULL)-
+-							cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row-(2*dir), NULL));
+-
+-
+-				if (disp-disp_check >  0.00005){
+-					cpl_table_set_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row, 0.);
+-					disp = disp_check;
+-					start_row  = start_row-dir;
+-					start_val = cpl_table_get_double(extmodspec_2, MF_COL_MOD_LAMBDA, start_row, NULL);
+-				}
+-
+-				int i = start_row ;
+-				int idx = 1;
+-
+-				while (i >=0 && i < (int)nsel_r){
+-					cpl_table_set_double(extmodspec_2, MF_COL_MOD_LAMBDA, i, start_val+(idx*disp));
+-					i = i+dir;
+-					idx++;
+-				}
+ 
+-				nonzero   = cpl_table_or_selected_double(extmodspec_2, MF_COL_MOD_LAMBDA, CPL_NOT_EQUAL_TO, 0.);
+-				//cpl_table_dump(extmodspec_2, 0, cpl_table_get_nrow(extmodspec_2), NULL);
++            /* SOTHIS patch: fill rows without a model wavelength in one deterministic
++             * pass. The original while loop never terminated when the zero rows were
++             * not contiguous with one chip edge, or when the whole chip had no model
++             * wavelength (e.g. a trial wavelength-correction step that shifts the
++             * model grid off the chip). Interior gaps are interpolated linearly,
++             * edge gaps are extrapolated with the local dispersion, and a chip with
++             * fewer than two valid rows keeps its zeros (its model flux is already 0,
++             * so the fit simply sees a bad trial step). */
++            if (nonzero != (int)nsel_r && nonzero >= 2) {
++                double *ml = cpl_table_get_data_double(extmodspec_2, MF_COL_MOD_LAMBDA);
++                int n = (int)nsel_r;
++                int first = -1, last = -1;
++                for (int r = 0; r < n; r++) {
++                    if (ml[r] != 0.) { if (first < 0) first = r; last = r; }
++                }
++                /* The first/last covered rows can hold a partially rebinned value
++                 * (fraction of a bin): drop them while they break the local
++                 * dispersion (the original code had the same kind of check). */
++                for (int k = 0; k < 3 && last - first >= 3; k++) {
++                    double d1 = ml[first + 1] - ml[first], d2 = ml[first + 2] - ml[first + 1];
++                    if (fabs(d1 - d2) > 0.5 * fabs(d2)) { ml[first] = 0.; first++; } else break;
++                }
++                for (int k = 0; k < 3 && last - first >= 3; k++) {
++                    double d1 = ml[last] - ml[last - 1], d2 = ml[last - 1] - ml[last - 2];
++                    if (fabs(d1 - d2) > 0.5 * fabs(d2)) { ml[last] = 0.; last--; } else break;
++                }
++                /* interior gaps */
++                int prev = first;
++                for (int r = first + 1; r <= last; r++) {
++                    if (ml[r] != 0.) {
++                        if (r - prev > 1) {
++                            double step = (ml[r] - ml[prev]) / (double)(r - prev);
++                            for (int k = prev + 1; k < r; k++) ml[k] = ml[prev] + step * (double)(k - prev);
++                        }
++                        prev = r;
++                    }
++                }
++                /* leading edge: dispersion of the first two valid rows */
++                if (first > 0) {
++                    double disp = ml[first + 1] - ml[first];
++                    for (int k = first - 1; k >= 0; k--) ml[k] = ml[first] - disp * (double)(first - k);
++                }
++                /* trailing edge: dispersion of the last two valid rows */
++                if (last < n - 1) {
++                    double disp = ml[last] - ml[last - 1];
++                    for (int k = last + 1; k < n; k++) ml[k] = ml[last] + disp * (double)(k - last);
++                }
++            } else if (nonzero != (int)nsel_r) {
++                cpl_msg_debug(cpl_func, "(mf_convolutio) chip %d: %d of %d rows have a model wavelength; left unfilled",
++                              (int)chip, nonzero, (int)nsel_r);
+             }
+ 
+             for (cpl_size i = 0; i < nsel_r; i++) {
+--- src/mf_fit.c.orig
++++ src/mf_fit.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ /*
+  * This file is part of the ESO Telluric Correction Library
+  * Copyright (C) 2001-2018 European Southern Observatory
+@@ -473,8 +474,21 @@
+           double      value  = cpl_array_get_double(wlc_coef, i, NULL);
+           char        *pname = cpl_sprintf("c%lld_wlc_coef_%lld", chip, i);
+ 
+-          if (i == 1) mf_fit_parameter_init(&index, fitpar, value, fit, 0, 0, 0., 0., 1e-4, pname);
+-          else        mf_fit_parameter_init(&index, fitpar, value, fit, 0, 0, 0., 0., 0.1,  pname);
++          /* SOTHIS patch: optional bounds on the wavelength-correction coefficients
++           * (units: half the chip width), from the environment variable
++           * MF_WLC_MAX (e.g. 0.03 = about 30 px on a 2048 px chip). Unset or <= 0:
++           * no bounds, as in the original code. The start value is clamped into
++           * the bounds because mpfit requires it. */
++          const char *wlc_max_env = getenv("MF_WLC_MAX");
++          double wlc_max = wlc_max_env ? atof(wlc_max_env) : 0.;
++          if (wlc_max > 0.) {
++              double centre = (i == 1) ? 1. : 0.;
++              double lo = centre - wlc_max, hi = centre + wlc_max;
++              double v = value < lo ? lo : (value > hi ? hi : value);
++              mf_fit_parameter_init(&index, fitpar, v, fit, 1, 1, lo, hi, (i == 1) ? 1e-4 : 0.1, pname);
++          }
++          else if (i == 1) mf_fit_parameter_init(&index, fitpar, value, fit, 0, 0, 0., 0., 1e-4, pname);
++          else             mf_fit_parameter_init(&index, fitpar, value, fit, 0, 0, 0., 0., 0.1,  pname);
+ 
+           cpl_free(pname);
+       }

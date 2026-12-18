@@ -1,0 +1,66 @@
+# One file per target. Relative paths are relative to this file.
+
+target:
+  name: bet Pic          # used for barycentric/planet velocities (merge step)
+  planets: [b]           # first one is analysed; names as whereistheplanet knows them
+
+# Folder SOTHIS writes everything into. Created if missing.
+project: ~/SOTHIS-projects/betapic
+
+# One entry per night and wavelength setting. 'raw' is the folder downloaded
+# from the ESO archive (FITS + XML); it is only read, never changed.
+# name / setting / exposure_time are read from the FITS headers when omitted.
+observations:
+  - raw: ~/ESO/2022-04-05_M4368
+  # - raw: ~/ESO/2024-09-19
+  #   setting: M4368       # needed if the download holds several settings
+  #   name: 2024-09-19_M4368
+  # - name: 2023-11-02_L3340   # already reduced elsewhere: no raw, just the folder name
+  #   skip: true
+
+reduce:
+  reducer: crires_lm       # crires_lm (CRIRES+ L/M) | pycrires (K/H/J) | hirise (H band, not yet)
+  molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
+  mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
+  # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out
+  clean: false             # true: rebuild raw/ and extr/ from scratch
+
+# Only for reducer: pycrires (K/H/J). pycrires lives in its own conda env, so
+# SOTHIS runs its worker with that env's Python. Other options and their
+# defaults: see DEFAULTS in src/sothis/adapters/pycrires/worker.py.
+# pycrires:
+#   python: ~/miniconda3/envs/pycrires/bin/python
+#   extraction: all_rows     # planets | all_rows | both; if unset, follows extract.extraction
+
+extract:                   # skipped for reducer: pycrires, which writes the spectra itself
+  script: PSF_subtraction_all_rows
+  extraction: planets      # planets (optimal extraction at each planet + anti position) | all_rows (every slit row, for detection maps; the default) | both
+  planets: [betapicb]      # whereistheplanet names; default: target name + planet letters
+  normalised_total_flux: true
+  uniform_knots: true
+  check_plots: false
+
+analyse:                   # preprocess -> merge -> model -> CCF -> plot
+  spectra: auto            # auto (follow the extraction) | planets | all_rows | both
+  # planet_names: [bet Pic b]   # NASA Exoplanet Archive names, one per extracted planet; default "<target> <planet>"
+  cut_tellurics: false     # true: locate_telluric_lines on the star, then cut those lines in preprocess
+  all_rows_frame: system   # all rows: system = barycentric + systemic correction only (blind search; CCF peak at 0 = star)
+                           #           planet = also the first planet's RV (as for the planet spectra)
+  models:                  # CCF templates: a ready model csv, or species + VMR to build with petitRADTRANS
+    - ~/SOTHIS-projects/models/prt-flux_wl-2800nm-4800nm_species-H2O_vmr-1.00e-04_temp-1700K_rad-1.65_logg-4.18_kIR-5.0e-03_rot-20.0kms-0.81_planet-b.csv
+    # - species: [CO]
+    #   vmr: [1e-4]
+  model_options:           # create_model_prt.py arguments for built models (0 = literature value)
+    wl_range: [2800, 4800] # nm
+    rot: 20                # km/s rotational broadening; 0 = none
+    # T_int: 0
+    # radius: 0
+    # log_g: 0
+    # k_IR: 0.005
+    # epsilon: 0.81
+    # star_file: ~/SOTHIS-projects/star/bPic1AUSpec_extrawidecut.dat
+  preprocess_options: {}   # std_treshold (4), peak_width (2), crop_nm (0.8)
+  merge_options: {}        # chunk_gap (1000)
+  ccf_options: {}          # min_rv (0.5), vel_linspace ([-300, 300, 601]), err_weight (true), anti_SNR (true);
+                           # all_rows only: workers, pixel_scale_arcsec (0.056), center_row (0)
+  show: false

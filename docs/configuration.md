@@ -1,0 +1,121 @@
+# Configuration reference
+
+One YAML file per target. Paths may start with `~` and are relative to the
+config file otherwise. `sothis init <file>` writes a commented example
+(the same as [examples/betapic.yaml](../examples/betapic.yaml)); unknown keys
+are rejected with a message that lists the allowed ones.
+
+## `target`
+
+| key | default | meaning |
+|---|---|---|
+| `name` | required | star name as SIMBAD / the NASA Exoplanet Archive know it (e.g. `bet Pic`); used for velocities |
+| `planets` | `[b]` | planet letters; the first one is used for planet velocity corrections |
+
+## `project`
+
+Folder SOTHIS writes everything into; created if missing. Must not contain
+spaces (esorex and molecfit break on them).
+
+## `observations`
+
+A list, one entry per night and wavelength setting.
+
+| key | default | meaning |
+|---|---|---|
+| `raw` | | the folder downloaded from the ESO archive (FITS + XML); only read |
+| `name` | from headers | observation folder name, `<UT date of first science frame>_<setting>` |
+| `setting` | from headers | needed if the download holds several settings |
+| `exposure_time` | from headers | DIT to use if the download holds several |
+| `skip` | `false` | `true`: leave this observation out of reduce/extract (it can still be analysed) |
+
+An entry with only `name` refers to a night already reduced into the project.
+
+## `reduce`
+
+| key | default | meaning |
+|---|---|---|
+| `reducer` | `crires_lm` | `crires_lm` (CRIRES+ L/M), `pycrires` (K/H/J), `hirise` (planned) |
+| `molecfit_backend` | `auto` | `auto`, `native-patched`, `container`, `native`, `homebrew-clean`; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
+| `mf_wlc_max` | `0.03` | bound on the molecfit wavelength coefficients, in half-chip widths |
+| `molecfit_plugins` | found under Homebrew | esorex molecfit plugin folder |
+| `clean` | `false` | same as `sothis reduce --clean` |
+
+## `pycrires` (only for `reducer: pycrires`)
+
+| key | default | meaning |
+|---|---|---|
+| `python` | | the Python interpreter of the environment where pycrires is installed |
+| `extraction` | follows `extract.extraction` | `planets`, `all_rows` or `both` |
+
+Other worker options and their defaults are in `DEFAULTS` in
+`src/sothis/adapters/pycrires/worker.py`.
+
+## `extract`
+
+| key | default | meaning |
+|---|---|---|
+| `extraction` | `all_rows` | `planets` (optimal extraction at each planet and its mirror position), `all_rows` (every slit row), `both` |
+| `planets` | target name + planet letters | `whereistheplanet` names, e.g. `[betapicb, betapicc]` |
+| `normalised_total_flux` | `true` | fit the 2D PSF spline against normalised total flux per column (`false`: against wavelength) |
+| `uniform_knots` | `true` | spline knots on a uniform grid |
+| `check_plots` | `false` | write diagnostic plots during PSF subtraction |
+| `script` | `PSF_subtraction_all_rows` | extraction script |
+
+The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
+
+## `analyse`
+
+| key | default | meaning |
+|---|---|---|
+| `spectra` | `auto` | `auto` (follow the extraction), `planets`, `all_rows`, `both` |
+| `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order |
+| `cut_tellurics` | `false` | locate telluric lines in the stellar spectrum and cut them in preprocess |
+| `all_rows_frame` | `system` | velocity frame for all-rows spectra: `system` (barycentric + systemic only) or `planet` |
+| `models` | | list of CCF templates, each a csv path (or `{file: ...}`) or `{species: [...], vmr: [...]}` to build |
+| `model_options` | | options for building models (below) |
+| `preprocess_options` | | options for preprocess (below) |
+| `merge_options` | | options for merge (below) |
+| `ccf_options` | | options for the CCF (below) |
+| `show` | `false` | open plots interactively |
+
+### `model_options` (petitRADTRANS models)
+
+| key | default | meaning |
+|---|---|---|
+| `wl_range` | | `[min, max]` in nm |
+| `T_int` | literature | planet temperature (K); 0 = literature value |
+| `radius` | literature | planet radius (R_Jup); 0 = literature value |
+| `log_g` | literature | surface gravity (cgs); 0 = literature value |
+| `k_IR` | `0.005` | atmospheric IR opacity |
+| `rot` | | rotational broadening v sin i (km/s); 0 = none |
+| `epsilon` | `0.81` | limb-darkening coefficient for the rotational broadening |
+| `star_file` | none | stellar spectrum, log(erg/cm²/s/Å) at 1 AU; without it the model has no stellar flux column |
+
+### `preprocess_options`
+
+| key | default | meaning |
+|---|---|---|
+| `std_treshold` | `4` | sigma for the iterative outlier clipping |
+| `peak_width` | `2` | pixels removed left and right of each outlier |
+| `crop_nm` | `0.8` | nm cropped from both ends of each chunk |
+| `chunk_gap` | `1000` | a gap larger than this times the mean step starts a new chunk |
+| `min_points` | `100` | spectra with fewer points after cleaning are dropped |
+
+### `merge_options`
+
+| key | default | meaning |
+|---|---|---|
+| `chunk_gap` | `1000` | a gap larger than this times the median step starts a new chunk |
+
+### `ccf_options`
+
+| key | default | meaning |
+|---|---|---|
+| `min_rv` | `0.5` | skip observations whose planet RV is below this fraction of the orbital semi-amplitude (planets frame only) |
+| `vel_linspace` | `[-300, 300, 601]` | velocity grid in km/s (`numpy.linspace` arguments) |
+| `err_weight` | `true` | also weight chunks by their noise |
+| `anti_SNR` | `true` | S/N from the anti spectrum instead of the CCF wings |
+| `workers` | `SOTHIS_PROCESSES`, else all cores | all rows only: parallel processes |
+| `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
+| `center_row` | `0` | all rows only: row offset of the star |

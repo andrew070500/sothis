@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+*~
+*.swp
+
+# Logs and backups
+*.log
+*.bak*
+
+# Data and outputs (keep observations and results outside the repository)
+/data/
+*.parquet
+*.npz
+
+# Locally built patched telluriccorr (molecfit_patched/build_macos.sh)
+src/sothis/adapters/crires_lm/molecfit_patched/lib/

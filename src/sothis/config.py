@@ -1,0 +1,310 @@
+"""Per-target configuration.
+
+One YAML file describes one target (star + planets) and every observation of
+it. All paths a run needs come from here, so nothing in the package refers to a
+particular machine. See ``examples/betapic.yaml`` for a commented example.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+class ConfigError(ValueError):
+    """Raised when the config file is missing a value or has a wrong one."""
+
+
+def _path(value: str | None, base: Path) -> Path | None:
+    """Resolve a config path: ``~`` expanded, relative paths taken from ``base`` (the config's folder). Empty -> None."""
+    if value in (None, ""):
+        return None
+    p = Path(str(value)).expanduser()
+    return p if p.is_absolute() else (base / p).resolve()
+
+
+@dataclass
+class Observation:
+    """One night with one wavelength setting.
+
+    ``raw`` is the folder you downloaded from the ESO archive (FITS + XML). It is
+    only ever read. ``name`` becomes the observation folder inside the project,
+    ``<date>_<setting>`` by default, which is what the PSF-subtraction step uses
+    to look up the planet position.
+    """
+
+    raw: Path | None = None
+    name: str | None = None
+    setting: str | None = None
+    exposure_time: float | None = None
+    skip: bool = False
+
+
+@dataclass
+class ReduceConfig:
+    """The ``reduce:`` section: which reducer to use and its molecfit settings."""
+    reducer: str = "crires_lm"  # crires_lm | pycrires | hirise
+    molecfit_backend: str = "auto"  # auto: patched native lib on macOS ARM, else podman container
+    mf_wlc_max: float = 0.03  # MF_WLC_MAX, bound on molecfit wavelength coefficients
+    molecfit_plugins: str | None = None  # esorex molecfit plugin dir; found under Homebrew if unset
+    clean: bool = False  # True: delete SOTHIS-made raw/ and extr/ before reducing
+
+
+@dataclass
+class ExtractConfig:
+    """The ``extract:`` section: PSF-subtraction mode (planets, all_rows or both), planet names and spline options."""
+    script: str = "PSF_subtraction_all_rows"
+    # planets: optimal extraction at each planet's predicted separation (+ the
+    # mirrored anti position); all_rows: one spectrum per slit row (detection
+    # maps); both. Same option as the pycrires reducer's 'extraction'.
+    extraction: str | None = None
+    planets: list[str] | None = None  # whereistheplanet names, e.g. [betapicb, betapicc]
+    modes: list[str] | None = None  # old form: [all] or planet names; still accepted
+    normalised_total_flux: bool = True
+    uniform_knots: bool = True
+    check_plots: bool = False
+
+
+# Options SOTHIS passes through to each analysis script, by script argument name.
+PREPROCESS_OPTIONS = ("std_treshold", "peak_width", "crop_nm", "chunk_gap", "min_points")
+MERGE_OPTIONS = ("chunk_gap",)
+MODEL_OPTIONS = ("wl_range", "T_int", "radius", "log_g", "k_IR", "rot", "epsilon", "star_file")
+CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR",
+               "workers", "pixel_scale_arcsec", "center_row")  # last three: all_rows only
+SPECTRA_MODES = ("auto", "planets", "all_rows", "both")
+_OLD_ANALYSE_KEYS = ("spectrum", "species", "model_folder", "star_spectrum", "reference_model")
+
+
+@dataclass
+class ModelSpec:
+    """One cross-correlation template: a ready csv, or species + VMRs to build one."""
+
+    file: Path | None = None
+    species: list[str] | None = None
+    vmr: list[str] | None = None
+
+
+@dataclass
+class AnalyseConfig:
+    """The ``analyse:`` section: which spectra to analyse, models, and options passed to each analysis step."""
+    # auto: follow the extraction setting (extract.extraction, or the pycrires one)
+    spectra: str = "auto"
+    # NASA Exoplanet Archive names, in the order of the extracted planets
+    # (postavg_..._nomodel_0.dat is the first). Default: "<target> <planet>".
+    planet_names: list[str] | None = None
+    cut_tellurics: bool = False  # needs locate_telluric_lines on the star first
+    # velocity frame for all-rows spectra: system (barycentric + systemic only,
+    # blind search: CCF peak at 0 = star, elsewhere = planet) or planet
+    all_rows_frame: str = "system"
+    models: list[ModelSpec] = field(default_factory=list)
+    model_options: dict[str, Any] = field(default_factory=dict)
+    preprocess_options: dict[str, Any] = field(default_factory=dict)
+    merge_options: dict[str, Any] = field(default_factory=dict)
+    ccf_options: dict[str, Any] = field(default_factory=dict)
+    show: bool = False
+    notes: list[str] = field(default_factory=list)  # messages about old keys
+
+
+def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
+    """Parse and check the ``analyse:`` section; old keys are mapped to new ones and reported in ``notes``."""
+    data = dict(data or {})
+    notes = []
+    old = {k: data.pop(k) for k in _OLD_ANALYSE_KEYS if k in data}
+    allowed = set(AnalyseConfig.__dataclass_fields__) - {"notes"}
+    unknown = set(data) - allowed
+    if unknown:
+        raise ConfigError(f"'analyse': unknown keys {sorted(unknown)}")
+
+    spectra = str(data.get("spectra", "auto"))
+    if spectra not in SPECTRA_MODES:
+        raise ConfigError(f"analyse.spectra must be one of {SPECTRA_MODES}")
+
+    def options(key: str, names: tuple[str, ...]) -> dict[str, Any]:
+        """Return the ``analyse.<key>`` option dict, rejecting names not in ``names``."""
+        opts = dict(data.get(key) or {})
+        bad = set(opts) - set(names)
+        if bad:
+            raise ConfigError(f"analyse.{key}: unknown keys {sorted(bad)}; allowed: {list(names)}")
+        return opts
+
+    model_options = options("model_options", MODEL_OPTIONS)
+    if "star_file" in model_options:
+        model_options["star_file"] = _path(model_options["star_file"], base)
+
+    models = []
+    for i, item in enumerate(data.get("models") or []):
+        if isinstance(item, str):
+            item = {"file": item}
+        if not isinstance(item, dict) or set(item) - {"file", "species", "vmr"}:
+            raise ConfigError(f"analyse.models[{i}]: give 'file:', or 'species:' and 'vmr:'")
+        if item.get("file"):
+            models.append(ModelSpec(file=_path(item["file"], base)))
+            continue
+        species = item.get("species")
+        vmr = item.get("vmr")
+        species = [species] if isinstance(species, str) else species
+        vmr = [vmr] if isinstance(vmr, (str, int, float)) else vmr
+        if not species or not vmr or len(species) != len(vmr):
+            raise ConfigError(f"analyse.models[{i}]: 'species' and 'vmr' must be lists of equal length")
+        models.append(ModelSpec(species=[str(s) for s in species], vmr=[str(v) for v in vmr]))
+
+    if "reference_model" in old:
+        if not models:
+            models.append(ModelSpec(file=_path(old["reference_model"], base)))
+        notes.append("analyse.reference_model is now 'models: [<file>]'")
+    if "star_spectrum" in old:
+        model_options.setdefault("star_file", _path(old["star_spectrum"], base))
+        notes.append("analyse.star_spectrum is now 'model_options: star_file:'")
+    for k in ("spectrum", "species", "model_folder"):
+        if k in old:
+            notes.append(f"analyse.{k} is no longer used (ignored)")
+
+    frame = str(data.get("all_rows_frame", "system"))
+    if frame not in ("system", "planet"):
+        raise ConfigError("analyse.all_rows_frame must be system or planet")
+
+    names = data.get("planet_names")
+    if isinstance(names, str):
+        names = [names]
+    return AnalyseConfig(
+        spectra=spectra,
+        planet_names=[str(n) for n in names] if names else None,
+        cut_tellurics=bool(data.get("cut_tellurics", False)),
+        all_rows_frame=frame,
+        models=models,
+        model_options=model_options,
+        preprocess_options=options("preprocess_options", PREPROCESS_OPTIONS),
+        merge_options=options("merge_options", MERGE_OPTIONS),
+        ccf_options=options("ccf_options", CCF_OPTIONS),
+        show=bool(data.get("show", False)),
+        notes=notes,
+    )
+
+
+@dataclass
+class Config:
+    """A whole target config (one YAML file).
+
+    Load with ``Config.load("betapic.yaml")``. Holds the target, its planets, the
+    project folder SOTHIS writes into, the observations and the ``reduce``,
+    ``extract`` and ``analyse`` sections; reducer-specific sections (e.g.
+    ``pycrires:``) stay in ``extra``.
+    """
+    path: Path
+    target: str
+    planets: list[str]
+    project: Path
+    observations: list[Observation]
+    reduce: ReduceConfig = field(default_factory=ReduceConfig)
+    extract: ExtractConfig = field(default_factory=ExtractConfig)
+    analyse: AnalyseConfig = field(default_factory=AnalyseConfig)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    # ------------------------------------------------------------------
+    @classmethod
+    def load(cls, path: str | Path) -> "Config":
+        """Read and check a YAML config file. Raises :class:`ConfigError` on any problem."""
+        path = Path(path).expanduser().resolve()
+        if not path.is_file():
+            raise ConfigError(f"Config file not found: {path}")
+        with path.open() as fh:
+            raw = yaml.safe_load(fh) or {}
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{path}: top level must be a mapping")
+        return cls.from_dict(raw, base=path.parent, path=path)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any], base: Path, path: Path | None = None) -> "Config":
+        """Build a config from an already-parsed dict; relative paths are taken from ``base``."""
+        raw = dict(raw)
+        target = raw.pop("target", None) or {}
+        if isinstance(target, str):
+            target = {"name": target}
+        if not target.get("name"):
+            raise ConfigError("'target: name:' is required")
+
+        project = _path(raw.pop("project", None), base)
+        if project is None:
+            raise ConfigError("'project:' (the folder SOTHIS writes into) is required")
+
+        observations = []
+        for i, item in enumerate(raw.pop("observations", None) or []):
+            if isinstance(item, str):
+                item = {"raw": item}
+            unknown = set(item) - set(Observation.__dataclass_fields__)
+            if unknown:
+                raise ConfigError(f"observations[{i}]: unknown keys {sorted(unknown)}")
+            item = dict(item)
+            item["raw"] = _path(item.get("raw"), base)
+            if item["raw"] is None and not item.get("name"):
+                raise ConfigError(f"observations[{i}]: give 'raw' or 'name'")
+            observations.append(Observation(**item))
+
+        def section(name: str, kls, path_keys=()):
+            """Build dataclass ``kls`` from section ``name``, rejecting unknown keys and resolving ``path_keys``."""
+            data = dict(raw.pop(name, None) or {})
+            unknown = set(data) - set(kls.__dataclass_fields__)
+            if unknown:
+                raise ConfigError(f"'{name}': unknown keys {sorted(unknown)}")
+            for k in path_keys:
+                if k in data:
+                    data[k] = _path(data[k], base)
+            return kls(**data)
+
+        cfg = cls(
+            path=path or base / "config.yaml",
+            target=str(target["name"]),
+            planets=[str(p) for p in target.get("planets", ["b"])],
+            project=project,
+            observations=observations,
+            reduce=section("reduce", ReduceConfig),
+            extract=section("extract", ExtractConfig),
+            analyse=_analyse_section(raw.pop("analyse", None), base),
+            extra=raw,
+        )
+        cfg._normalise_extract()
+        return cfg
+
+    def _normalise_extract(self) -> None:
+        """Fill in ``extract.extraction`` and ``extract.planets`` from the old ``modes`` key or the target name."""
+        ex = self.extract
+        modes = ex.modes or []
+        if ex.extraction is None:
+            named = [m for m in modes if m != "all"]
+            ex.extraction = "planets" if named else "all_rows"  # default: all rows
+        if ex.extraction not in ("planets", "all_rows", "both"):
+            raise ConfigError("extract.extraction must be planets, all_rows or both")
+        if ex.planets is None:
+            named = [m for m in modes if m != "all"]
+            ex.planets = named or [
+                "".join(self.target.lower().replace(".", "").split()) + p for p in self.planets
+            ]
+
+    # ------------------------------------------------------------------
+    def extraction(self) -> str:
+        """planets | all_rows | both, as set for the reducer in use."""
+        if self.reduce.reducer == "pycrires":
+            ext = (self.extra.get("pycrires") or {}).get("extraction")
+            if ext:
+                return str(ext)
+        return self.extract.extraction or "all_rows"
+
+    def analysis_modes(self) -> list[str]:
+        """Which extracted spectra 'sothis analyse' works on: planets and/or all_rows."""
+        mode = self.analyse.spectra
+        if mode == "auto":
+            mode = self.extraction()
+        return ["planets", "all_rows"] if mode == "both" else [mode]
+
+    def planet_name(self, index: int = 0) -> str:
+        """NASA Exoplanet Archive name of the index-th extracted planet."""
+        names = self.analyse.planet_names or [f"{self.target} {p}" for p in self.planets]
+        if index >= len(names):
+            raise ConfigError(
+                f"No planet name for extracted planet {index}: set 'analyse: planet_names:' "
+                f"(one NASA Exoplanet Archive name per planet, e.g. ['bet Pic b', 'bet Pic c'])"
+            )
+        return names[index]

@@ -1,0 +1,264 @@
+"""Stage 1: raw frames -> extr/ products, with the reducer chosen in the config.
+
+    reduce:
+      reducer: crires_lm     # crires_lm | pycrires | hirise
+
+``crires_lm`` (CRIRES+ L/M bands) calls ``RawDataset(raw).reduce()`` with the
+``CRIRESLMAdapter``, the same API as in a notebook. Its reduce_cals.sh is
+restartable (markers in ``extr/.reduction_state``), so re-running
+``sothis reduce`` resumes where it stopped unless ``reduce.clean`` is set.
+
+``pycrires`` (K/H/J bands) runs pycrires and its own planet extraction in a
+separate Python (see :mod:`sothis.adapters.pycrires`). ``hirise`` (H band) is
+registered but not implemented yet. A new reducer is a subclass of
+:class:`Reducer` added to ``REDUCERS``; nothing else in SOTHIS changes.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from ..config import Config, Observation
+from ..headers import scan_raw, summarise_science
+from ..layout import ObservationDirs, ProjectLayout
+from ..runner import StepFailed, require, run
+
+log = logging.getLogger("sothis")
+
+WORKFLOW = Path(__file__).resolve().parents[1] / "adapters" / "crires_lm" / "workflow"
+
+
+def resolve(obs: Observation, layout: ProjectLayout) -> tuple[ObservationDirs, dict]:
+    """Work out folder name, setting and exposure time, from headers if not given."""
+    info: dict = {"setting": obs.setting, "exposure_time": obs.exposure_time}
+    name = obs.name
+    if obs.raw is not None and (name is None or obs.setting is None or obs.exposure_time is None):
+        require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive.")
+        summary = summarise_science(scan_raw(obs.raw), obs.setting)
+        name = name or summary.name
+        info["setting"] = info["setting"] or summary.setting
+        if info["exposure_time"] is None and summary.dit is not None:
+            info["exposure_time"] = summary.dit
+        info["summary"] = summary
+    if name is None:
+        raise StepFailed("Observation has neither 'name' nor readable raw frames")
+    return layout.observation(name), info
+
+
+def _reduction_env(cfg: Config, dirs: ObservationDirs) -> dict[str, str]:
+    """Environment for the CRIRES_LM reduction (applied to os.environ while it runs).
+
+    - MOLECFIT_BACKEND and MF_WLC_MAX come from the config, so nobody has to
+      export them by hand.
+    - MOLECFIT_RECIPE_DIR only if the config names one; otherwise the adapter's
+      environment check finds the Homebrew molecfit recipes itself and sets
+      PYESOREX_PLUGIN_DIR.
+    - reduce_cals.sh calls bare ``python`` for its helper tools; a ``python``
+      link to SOTHIS's own interpreter (which has astropy) goes first on PATH.
+    """
+    bindir = dirs.root / ".sothis-bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    link = bindir / "python"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(sys.executable)
+    env = {
+        "MOLECFIT_BACKEND": cfg.reduce.molecfit_backend,
+        "MF_WLC_MAX": str(cfg.reduce.mf_wlc_max),
+        "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+    }
+    if cfg.reduce.molecfit_plugins:
+        env["MOLECFIT_RECIPE_DIR"] = str(Path(cfg.reduce.molecfit_plugins).expanduser())
+    return env
+
+
+class _patched_environ:
+    """Context manager that sets environment variables and restores the old values on exit."""
+    def __init__(self, env: dict[str, str]):
+        self.env, self.saved = env, {}
+
+    def __enter__(self):
+        for k, v in self.env.items():
+            self.saved[k] = os.environ.get(k)
+            os.environ[k] = v
+
+    def __exit__(self, *exc):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+class Reducer:
+    """One reduction backend. Subclasses implement :meth:`reduce`.
+
+    ``makes_spectra``: the reducer writes the planet/anti spectra and star.dat
+    into <obs>/ itself, so the extract stage is skipped for it.
+    """
+
+    name = "reducer"
+    bands = ""
+    makes_spectra = False
+
+    def __init__(self, cfg: Config):
+        """Keep the config."""
+        self.cfg = cfg
+
+    def tools(self) -> dict[str, str | None]:
+        """External programs this reducer needs, name -> path (None if missing)."""
+        return {}
+
+    def reduce(self, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
+        """Reduce one observation into ``dirs`` (``info`` from :func:`resolve`). The base class raises 'not implemented'."""
+        raise StepFailed(
+            f"Reducer '{self.name}' ({self.bands}) is not implemented yet. "
+            f"Available now: {', '.join(n for n, k in REDUCERS.items() if k.ready)}."
+        )
+
+    ready = False
+
+
+class PyCriresReducer(Reducer):
+    """pycrires reduction + PSF-weighted extraction.
+
+    The work is done in ``sothis.adapters.pycrires``; its worker runs in the
+    separate Python given by the top-level ``pycrires: python:`` config entry.
+    """
+
+    name = "pycrires"
+    bands = "CRIRES+ K/H/J"
+    ready = True
+    makes_spectra = True
+
+    @staticmethod
+    def _impl():
+        """Import the pycrires adapter module (fails clearly if it is missing)."""
+        try:
+            from ..adapters.pycrires import reducer as impl
+        except ImportError as exc:
+            raise StepFailed(f"pycrires adapter not installed with SOTHIS ({exc})") from exc
+        return impl
+
+    def tools(self):
+        """External programs the pycrires reducer needs (its Python, esorex)."""
+        return self._impl().tools(self.cfg)
+
+    def reduce(self, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
+        """Reduce and extract one observation with pycrires."""
+        self._impl().reduce(self.cfg, obs, dirs, info)
+
+
+class HiRISEReducer(Reducer):
+    """Placeholder for the HiRISE H-band reducer (not implemented)."""
+    name = "hirise"
+    bands = "HiRISE H band"
+
+
+class CriresLMReducer(Reducer):
+    """CRIRES+ L/M reduction with the CRIRES_LM workflow (esorex/pyesorex, cr2res, molecfit)."""
+    name = "crires_lm"
+    bands = "CRIRES+ L/M"
+    ready = True
+
+    def tools(self):
+        """Paths of esorex and pyesorex (None if missing)."""
+        return {t: shutil.which(t) for t in ("esorex", "pyesorex")}
+
+    def reduce(self, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
+        """Reduce one observation (see :func:`_crires_lm`)."""
+        cfg = self.cfg
+        _crires_lm(cfg, obs, dirs, info)
+
+
+REDUCERS: dict[str, type[Reducer]] = {
+    k.name: k for k in (CriresLMReducer, PyCriresReducer, HiRISEReducer)
+}
+
+
+def get_reducer(cfg: Config) -> Reducer:
+    """Return the reducer named in ``reduce.reducer``. Raises StepFailed for an unknown name."""
+    try:
+        return REDUCERS[cfg.reduce.reducer](cfg)
+    except KeyError:
+        raise StepFailed(
+            f"Unknown reducer '{cfg.reduce.reducer}'. Choose one of: {', '.join(REDUCERS)}"
+        ) from None
+
+
+def reduce_observation(cfg: Config, obs: Observation, layout: ProjectLayout) -> ObservationDirs:
+    """Reduce one observation with the configured reducer and return its folders."""
+    dirs, info = resolve(obs, layout)
+    reducer = get_reducer(cfg)
+    log.info("== reduce %s with %s (setting %s)", dirs.name, reducer.name, info["setting"])
+    if "summary" in info:
+        s = info["summary"]
+        log.info("   target %s, %d A + %d B science frames, DIT %s s", s.target, s.n_a, s.n_b, s.dit)
+        if s.n_a != s.n_b:
+            log.warning("   unequal A/B nod counts; the workflow drops the unmatched nod")
+
+    reducer.reduce(obs, dirs, info)
+    return dirs
+
+
+def _crires_lm(cfg: Config, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
+    """Reduce with the RawDataset/adapter API: RawDataset -> CRIRESLMAdapter.reduce().
+
+    The adapter validates, fixes (odd nods, unmatched darks), copies the frames
+    listed in the ESO XML files into <obs>/raw, writes extr/reduce_cals.sh and
+    runs it. The script skips stages already done (extr/.reduction_state).
+    """
+    if " " in str(dirs.root):
+        raise StepFailed(
+            f"{dirs.root} contains a space. esorex SOF files and molecfit's GDAS "
+            "extraction break on spaces (molecfit silently falls back to an average "
+            "atmosphere). Move 'project:' to a path without spaces."
+        )
+    if obs.raw is None:
+        raise StepFailed(f"{dirs.name}: give 'raw:' (the ESO download) to reduce it")
+    require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive.")
+    from ..adapters.crires_lm import CRIRESLMAdapter
+    from ..datasets import RawDataset
+
+    raw = RawDataset(obs.raw)
+    name = raw.name
+    if not isinstance(name, str) or name != dirs.name:
+        raise StepFailed(
+            f"RawDataset names this night {name!r} but the config/headers give {dirs.name!r}. "
+            "Remove 'name:' for this observation, or check that the folder holds one night "
+            "and one setting."
+        )
+    if cfg.reduce.clean and dirs.extr.exists():
+        log.info("Removing generated folder %s", dirs.extr)
+        shutil.rmtree(dirs.extr)
+
+    adapter = CRIRESLMAdapter(data_dir=dirs.root.parent)
+    raw.set_adapter(adapter)
+    with _patched_environ(_reduction_env(cfg, dirs)):
+        try:
+            raw.reduce()
+        except SystemExit as exc:  # the adapter calls quit() on a failed script
+            raise StepFailed(
+                f"CRIRES_LM reduction of {dirs.name} failed (status {exc.code}). "
+                f"Log: {dirs.root / 'reduction.log'}. Re-run 'sothis reduce' to resume."
+            ) from None
+        except RuntimeError as exc:
+            raise StepFailed(f"{dirs.name}: {exc}") from None
+
+
+def run_stage(cfg: Config, only: list[str] | None = None) -> None:
+    """Reduce every observation (or those in ``only``) that is not marked ``skip``."""
+    get_reducer(cfg)  # fail before touching any folder if the name is wrong
+    layout = ProjectLayout(cfg.project)
+    layout.create()
+    for obs in cfg.observations:
+        if obs.skip:
+            continue
+        dirs, _ = resolve(obs, layout)
+        if only and dirs.name not in only:
+            continue
+        reduce_observation(cfg, obs, layout)
