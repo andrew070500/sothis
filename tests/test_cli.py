@@ -178,7 +178,7 @@ def test_reduction_env(tmp_path, monkeypatch):
     assert env["MOLECFIT_BACKEND"] == "auto" and env["MF_WLC_MAX"] == "0.03"
     assert env["MOLECFIT_RECIPE_DIR"] == "/opt/mf"
     py = Path(env["PATH"].split(os.pathsep)[0]) / "python"
-    assert os.path.realpath(py) == os.path.realpath(sys.executable)
+    assert py.is_file() and not py.is_symlink() and sys.executable in py.read_text()
 
 
 def test_reduce_refuses_paths_with_spaces(tmp_path, monkeypatch):

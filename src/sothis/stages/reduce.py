@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import shlex
 import sys
 from pathlib import Path
 
@@ -57,15 +58,20 @@ def _reduction_env(cfg: Config, dirs: ObservationDirs) -> dict[str, str]:
     - MOLECFIT_RECIPE_DIR only if the config names one; otherwise the adapter's
       environment check finds the Homebrew molecfit recipes itself and sets
       PYESOREX_PLUGIN_DIR.
-    - reduce_cals.sh calls bare ``python`` for its helper tools; a ``python``
-      link to SOTHIS's own interpreter (which has astropy) goes first on PATH.
+    - reduce_cals.sh calls bare ``python`` for its helper tools and the
+      CRIRES_LM Python recipes; a ``python`` wrapper that runs SOTHIS's own
+      interpreter goes first on PATH. It is a small script, not a symlink:
+      a symlink to a venv's python outside the venv loses the venv
+      (``pyvenv.cfg`` is looked up next to the link), so ``sothis`` would not
+      be importable.
     """
     bindir = dirs.root / ".sothis-bin"
     bindir.mkdir(parents=True, exist_ok=True)
-    link = bindir / "python"
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(sys.executable)
+    wrapper = bindir / "python"
+    if wrapper.is_symlink() or wrapper.exists():
+        wrapper.unlink()
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    wrapper.chmod(0o755)
     env = {
         "MOLECFIT_BACKEND": cfg.reduce.molecfit_backend,
         "MF_WLC_MAX": str(cfg.reduce.mf_wlc_max),

@@ -96,3 +96,20 @@ def test_bpm_order_method_and_msg_indent():
     msg.increase_indent()
     assert msg.get_config()["indent"] == start + 1
     msg.decrease_indent()
+
+
+def test_python_wrapper_keeps_venv(tmp_path):
+    """The reduction's 'python' must import sothis even when SOTHIS lives in a venv."""
+    import types
+
+    from sothis.stages import reduce as red
+
+    cfg = types.SimpleNamespace(reduce=types.SimpleNamespace(molecfit_backend="auto", mf_wlc_max=0.03,
+                                                             molecfit_plugins=None))
+    dirs = types.SimpleNamespace(root=tmp_path)
+    env = red._reduction_env(cfg, dirs)
+    wrapper = tmp_path / ".sothis-bin" / "python"
+    assert wrapper.is_file() and not wrapper.is_symlink()
+    out = subprocess.run(["python", "-c", "import sothis, sys; print(sys.executable)"],
+                         env={**os.environ, **env}, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == sys.executable
