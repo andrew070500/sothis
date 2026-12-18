@@ -478,28 +478,12 @@ def run_stage(cfg: Config, steps: list[str] | None = None, force: bool = False) 
     bad = set(steps) - set(STEPS)
     if bad:
         raise StepFailed(f"Unknown analyse steps {sorted(bad)}; choose from {STEPS}")
-    groups = nights_by_band(cfg)
-    ProjectLayout(cfg.project).create()
-    for band, nights in groups.items():
-        an = Analysis(cfg, band, nights) if len(groups) > 1 else Analysis(cfg)
-        where = f" ({band} band: {len(nights)} night(s), outputs in */{band}/)" if len(groups) > 1 else ""
-        log.info("== analyse: spectra %s%s", " + ".join(an.modes), where)
-        for step in STEPS:  # always in pipeline order
-            if step in steps:
-                log.info("== analyse: %s%s", step, f" [{band}]" if len(groups) > 1 else "")
-                getattr(an, step)(force)
-
-
-def nights_by_band(cfg: Config) -> dict[str, list[str]]:
-    """Night folder names grouped by band (L/M together, K, H, J, Y), from the setting or the folder name."""
-    from ..config import band_of
-
-    layout = ProjectLayout(cfg.project)
-    groups: dict[str, list[str]] = {}
-    for obs in cfg.observations:
-        if obs.skip:
-            continue
-        dirs, info = resolve(obs, layout)
-        setting = info.get("setting") or (dirs.name.rsplit("_", 1)[-1] if "_" in dirs.name else None)
-        groups.setdefault(band_of(setting), []).append(dirs.name)
-    return groups or {"": []}
+    # All nights are merged and cross-correlated together, bands included
+    # (preprocess is per night; merge and CCF combine every night).
+    an = Analysis(cfg)
+    an.layout.create()
+    log.info("== analyse: spectra %s", " + ".join(an.modes))
+    for step in STEPS:  # always in pipeline order
+        if step in steps:
+            log.info("== analyse: %s", step)
+            getattr(an, step)(force)
