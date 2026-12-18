@@ -641,6 +641,7 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
 
         extracted_frame[:,:,i] = np.column_stack((a_wl_lib,a_spec_lib,a_err_lib,a_ext_lib,a_order_lib,a_anti_lib,a_e_anti_lib))
 
+    print(f"[FRAME DONE] {iframenr}", flush=True) # progress marker read by 'sothis --jobs'
     return extracted_frame
 
 def Gaussian(x, A, mu, sigma):
@@ -722,6 +723,7 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
     print("======================================================================================")
     print("================================== PSF SUBTRACTION ===================================")
     print("======================================================================================")
+    print(f"[FRAMES] {len(vnum)}", flush=True) # progress marker: number of frames to extract
 
     all_spectra = multi_extraction_loops(vnum, norm=norm, knots=knots, plot=plot, specmode=specmode, pl_sep_px=pl_sep_px, nthreads=nruns, all_rows=all_rows)
 

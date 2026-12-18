@@ -13,8 +13,10 @@ stop the others; a summary at the end lists the failures and their logs.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -48,22 +50,122 @@ def processes_per_job(jobs: int) -> int:
     return max(1, total // max(1, jobs))
 
 
+class Progress:
+    """Turns one night's output into short milestone lines with a rough time estimate.
+
+    Milestones: reduction stages (``Completed stage: ...`` from reduce_cals.sh,
+    out of the number of stages in that script) and extracted frames
+    (``[FRAME DONE] n`` from the PSF subtraction, out of ``[FRAMES] N``). The
+    estimate assumes the remaining stages/frames take as long on average as
+    the finished ones, so it is rough for the reduction (molecfit stages are
+    the slow ones).
+    """
+
+    def __init__(self, name: str, extr: Path):
+        self.name = name
+        self.extr = extr
+        self.start("")
+
+    def start(self, stage: str) -> None:
+        """Reset the counters for a new sothis stage (reduce, extract)."""
+        self.stage = stage
+        self.total = 0  # stages or frames in this run
+        self.done = 0  # finished (including stages skipped because done earlier)
+        self.ran = 0  # finished in this run, for the time estimate
+        self.t0 = time.monotonic()  # stage start
+        self.t_work = None  # first item started in this run
+
+    def _load_total(self) -> None:
+        """Number of reduction stages, read from reduce_cals.sh once it exists."""
+        script = self.extr / "reduce_cals.sh"
+        if not self.total and script.exists():
+            self.total = script.read_text().count("    finish_stage ")
+
+    def _eta(self) -> str:
+        """`` · ~N min left`` from the average time per item finished in this run (empty if unknown)."""
+        if not (self.total and self.ran and self.t_work) or self.done >= self.total:
+            return ""
+        left = (time.monotonic() - self.t_work) / self.ran * (self.total - self.done) / 60
+        return f" · ~{left:.0f} min left" if left >= 1 else " · <1 min left"
+
+    def _count(self) -> str:
+        return f" ({self.done}/{self.total})" if self.total else ""
+
+    def feed(self, line: str) -> str | None:
+        """Return a milestone message for one output ``line``, or None."""
+        line = line.strip()
+        if line.startswith("Skipping completed stage:"):
+            self._load_total()
+            self.done += 1
+            return None
+        if line.startswith("Running stage:"):
+            self._load_total()
+            if self.t_work is None:
+                self.t_work = time.monotonic()
+            return None
+        if line.startswith("Completed stage:"):
+            self.done += 1
+            self.ran += 1
+            return f"{line.split(':', 1)[1].strip()}{self._count()}{self._eta()}"
+        if line.startswith("[FRAMES]"):
+            self.total, self.done, self.ran = int(line.split()[1]), 0, 0
+            self.t_work = time.monotonic()
+            return f"PSF subtraction started ({self.total} frames)"
+        if line.startswith("[FRAME DONE]"):
+            self.done += 1
+            self.ran += 1
+            return f"PSF extracted from frame {line.split()[-1]}{self._count()}{self._eta()}"
+        if line.startswith("Saved ") and " rows " in line:
+            return "all-rows spectra saved"
+        if line.startswith("ERROR") or " ERROR " in line or line.startswith("Traceback"):
+            return "ERROR: " + re.sub(r"^(\d\d:\d\d:\d\d\s+)?ERROR:?\s*", "", line)
+        return None
+
+
+_print_lock = threading.Lock()
+
+
+def _say(name: str, stage: str, text: str) -> None:
+    """Print one console line for a night."""
+    with _print_lock:
+        print(f"[ {name} ] {stage}: {text}", flush=True)
+
+
 def _run_night(cfg: Config, name: str, stages: list[str], extra: dict[str, list[str]], env: dict[str, str],
-               logs: Path, stamp: str) -> tuple[str, str | None, Path | None, float]:
-    """Run ``stages`` for one night in child processes. Returns (night, failed stage or None, its log, seconds)."""
+               logs: Path, stamp: str, verbose: bool = False) -> tuple[str, str | None, Path | None, float]:
+    """Run ``stages`` for one night in child processes. Returns (night, failed stage or None, its log, seconds).
+
+    All output goes to the night's log; the console gets milestone lines
+    (every line, prefixed with the night, if ``verbose``).
+    """
     start = time.monotonic()
+    progress = Progress(name, ProjectLayout(cfg.project).observation(name).extr)
     for stage in stages:
         logfile = logs / f"{name}-{stage}-{stamp}.log"
         cmd = [sys.executable, "-c", _ENTRY, stage, str(cfg.path), "--only", name, *extra.get(stage, [])]
+        progress.start(stage)
+        _say(name, stage, "started")
         with logfile.open("w") as fh:
-            result = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
-        if result.returncode != 0:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, env=env, text=True, errors="replace", bufsize=1)
+            for line in proc.stdout:
+                fh.write(line)
+                if verbose:
+                    with _print_lock:
+                        print(f"[ {name} ] {line}", end="", flush=True)
+                else:
+                    message = progress.feed(line)
+                    if message:
+                        _say(name, stage, message)
+            returncode = proc.wait()
+        if returncode != 0:
             return name, stage, logfile, time.monotonic() - start
+        _say(name, stage, f"finished ({(time.monotonic() - progress.t0) / 60:.0f} min)")
     return name, None, None, time.monotonic() - start
 
 
 def run_parallel(cfg: Config, stages: list[str], jobs: int, only: list[str] | None = None,
-                 extra: dict[str, list[str]] | None = None) -> None:
+                 extra: dict[str, list[str]] | None = None, verbose: bool = False) -> None:
     """Run ``stages`` (``reduce`` and/or ``extract``, in that order) for every night, ``jobs`` nights at a time.
 
     ``extra`` maps a stage to additional command-line arguments (e.g. ``{"extract": ["--force"]}``).
@@ -75,7 +177,7 @@ def run_parallel(cfg: Config, stages: list[str], jobs: int, only: list[str] | No
         return
     jobs = max(1, min(jobs, len(names)))
     per_job = processes_per_job(jobs)
-    env = {**os.environ, "SOTHIS_PROCESSES": str(per_job)}
+    env = {**os.environ, "SOTHIS_PROCESSES": str(per_job), "PYTHONUNBUFFERED": "1"}
     logs = ProjectLayout(cfg.project).logs
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -84,7 +186,7 @@ def run_parallel(cfg: Config, stages: list[str], jobs: int, only: list[str] | No
 
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = [pool.submit(_run_night, cfg, n, stages, extra or {}, env, logs, stamp) for n in names]
+        futures = [pool.submit(_run_night, cfg, n, stages, extra or {}, env, logs, stamp, verbose) for n in names]
         for done, fut in enumerate(as_completed(futures), 1):
             name, stage, logfile, seconds = fut.result()
             if stage is None:

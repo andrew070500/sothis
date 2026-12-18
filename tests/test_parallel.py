@@ -62,3 +62,33 @@ def test_only_filters_nights(tmp_path):
     cfg = _cfg(tmp_path, [{"name": "a"}, {"name": "b"}, {"name": "c", "skip": True}])
     assert parallel.night_names(cfg) == ["a", "b"]
     assert parallel.night_names(cfg, only=["b"]) == ["b"]
+
+
+def test_progress_milestones_and_eta(tmp_path, monkeypatch):
+    extr = tmp_path / "extr"
+    (extr / ".reduction_state").mkdir(parents=True)
+    (extr / "reduce_cals.sh").write_text("    finish_stage a\n    finish_stage b\n    finish_stage c\n")
+    p = parallel.Progress("n1", extr)
+    p.start("reduce")
+    assert p.feed("Skipping completed stage: Darks") is None
+    assert p.feed("Running stage: Flats") is None
+    msg = p.feed("Completed stage: Flats")
+    assert msg.startswith("Flats (2/3)")
+    p.start("extract")
+    assert p.feed("[FRAMES] 4") == "PSF subtraction started (4 frames)"
+    assert p.feed("[FRAME DONE] 2").startswith("PSF extracted from frame 2 (1/4)")
+    assert p.feed("random chatter") is None
+    assert p.feed("12:00:00 ERROR   something broke") == "ERROR: something broke"
+
+
+def test_summary_mode_only_for_several_nights(tmp_path):
+    from sothis import cli
+
+    one = _cfg(tmp_path, [{"name": "a"}])
+    two = _cfg(tmp_path, [{"name": "a"}, {"name": "b"}])
+    args = cli.build_parser().parse_args(["run", "x.yaml"])
+    assert not cli._summary_mode(one, args)
+    assert cli._summary_mode(two, args)
+    assert not cli._summary_mode(two, cli.build_parser().parse_args(["run", "x.yaml", "-v"]))
+    assert cli._summary_mode(one, cli.build_parser().parse_args(["run", "x.yaml", "-q"]))
+    assert cli._summary_mode(one, cli.build_parser().parse_args(["extract", "x.yaml", "-j", "2"]))

@@ -61,6 +61,23 @@ not stop the others; the summary at the end lists failures and their logs, and
 re-running the same command resumes them. Memory is the usual limit (a few GB
 per reducing night): start with a small N and increase it while watching RAM.
 
+### Console output with several nights
+
+With one night the console shows the full output, as before. With several
+nights (or `--jobs`), each night's full output goes only to its log in
+`<project>/logs/<night>-<stage>-<time>.log`, and the console gets one line
+per finished step, with a rough estimate of the time left for that step:
+
+```
+[ 2024-09-19_M4368 ] reduce: Create master dark and initial trace wave (1/17) · ~48 min left
+[ 2022-04-11_M4368 ] extract: PSF extracted from frame 59 (12/100) · ~21 min left
+```
+
+The estimate assumes the remaining stages or frames take as long as the
+finished ones on average (molecfit stages are slower than most). `-v` shows
+the full output of every night, prefixed with its name; `-q` gives the short
+form for a single night too.
+
 ## Stages
 
 ### 1. reduce

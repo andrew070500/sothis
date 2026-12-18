@@ -9,6 +9,8 @@
     sothis run    betapic.yaml          all three, skipping what is already done
 
 reduce, extract and run take --jobs N to process N nights at the same time.
+With several nights the console shows one line per finished step (full output
+in the per-night logs); -v shows everything, -q forces the short form.
 """
 
 from __future__ import annotations
@@ -118,16 +120,31 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _summary_mode(cfg: Config, args) -> bool:
+    """True if nights run as child processes with one console line per finished step.
+
+    That is the case with ``--jobs`` > 1, with ``--quiet``, and by default when
+    more than one night is processed (``--verbose`` keeps the full output).
+    """
+    if args.jobs > 1 or args.quiet:
+        return True
+    if args.verbose:
+        return False
+    from .parallel import night_names
+
+    return len(night_names(cfg, args.only)) > 1
+
+
 def cmd_reduce(args) -> int:
     """``sothis reduce``: run the reduction stage (``--only`` observations, ``--clean`` to start over)."""
     from .stages import reduce
 
     cfg = _load(args)
-    if args.jobs > 1:
+    if _summary_mode(cfg, args):
         from .parallel import run_parallel
 
         run_parallel(cfg, ["reduce"], args.jobs, only=args.only,
-                     extra={"reduce": ["--clean"] if args.clean else []})
+                     extra={"reduce": ["--clean"] if args.clean else []}, verbose=args.verbose)
         return 0
     if args.clean:
         cfg.reduce.clean = True
@@ -140,7 +157,7 @@ def cmd_extract(args) -> int:
     from .stages import extract
 
     cfg = _load(args)
-    if args.jobs > 1:
+    if _summary_mode(cfg, args):
         from .parallel import run_parallel
         from .stages.reduce import get_reducer
 
@@ -148,7 +165,7 @@ def cmd_extract(args) -> int:
             extract.run_stage(cfg)  # logs that extraction is skipped
             return 0
         run_parallel(cfg, ["extract"], args.jobs, only=args.only,
-                     extra={"extract": ["--force"] if args.force else []})
+                     extra={"extract": ["--force"] if args.force else []}, verbose=args.verbose)
         return 0
     extract.run_stage(cfg, only=args.only, force=args.force)
     return 0
@@ -167,12 +184,12 @@ def cmd_run(args) -> int:
     from .stages import analyse, extract, reduce
 
     cfg = _load(args)
-    if args.jobs > 1:
+    if _summary_mode(cfg, args):
         from .parallel import run_parallel
         from .stages.reduce import get_reducer
 
         stages = ["reduce"] if get_reducer(cfg).makes_spectra else ["reduce", "extract"]
-        run_parallel(cfg, stages, args.jobs, only=args.only)
+        run_parallel(cfg, stages, args.jobs, only=args.only, verbose=args.verbose)
     else:
         reduce.run_stage(cfg, only=args.only)
         extract.run_stage(cfg, only=args.only)
@@ -204,11 +221,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="delete SOTHIS-made raw/ and extr/ first (the source data is never touched)")
     sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
                     help="nights processed at the same time (default 1); cores are shared between them")
+    sp.add_argument("-q", "--quiet", action="store_true",
+                    help="one line per finished step (default when several nights run); -v shows everything")
     sp = add("extract", cmd_extract, "PSF subtraction and planet spectrum extraction")
     sp.add_argument("--only", nargs="+", metavar="OBS")
     sp.add_argument("--force", action="store_true", help="redo even if spectra exist")
     sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
                     help="nights processed at the same time (default 1); cores are shared between them")
+    sp.add_argument("-q", "--quiet", action="store_true",
+                    help="one line per finished step (default when several nights run); -v shows everything")
     sp = add("analyse", cmd_analyse, "preprocess, merge and cross-correlate")
     sp.add_argument("--steps", nargs="+", metavar="STEP",
                     help="collect tellurics preprocess merge model ccf plot")
@@ -217,6 +238,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--only", nargs="+", metavar="OBS")
     sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",
                     help="nights processed at the same time (default 1); cores are shared between them")
+    sp.add_argument("-q", "--quiet", action="store_true",
+                    help="one line per finished step (default when several nights run); -v shows everything")
     return p
 
 
