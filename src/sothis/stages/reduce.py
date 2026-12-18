@@ -39,7 +39,11 @@ def resolve(obs: Observation, layout: ProjectLayout) -> tuple[ObservationDirs, d
     name = obs.name
     if obs.raw is not None and (name is None or obs.setting is None or obs.exposure_time is None):
         require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive.")
-        summary = summarise_science(scan_raw(obs.raw), obs.setting)
+        try:
+            frames = scan_raw(obs.raw)
+        except ValueError as exc:
+            raise StepFailed(str(exc)) from None
+        summary = summarise_science(frames, obs.setting)
         name = name or summary.name
         info["setting"] = info["setting"] or summary.setting
         if info["exposure_time"] is None and summary.dit is not None:

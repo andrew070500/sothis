@@ -39,7 +39,11 @@ def night_names(cfg: Config, only: list[str] | None = None) -> list[str]:
     for obs in cfg.observations:
         if obs.skip:
             continue
-        name = resolve(obs, layout)[0].name
+        try:
+            name = resolve(obs, layout)[0].name
+        except (StepFailed, OSError) as exc:
+            log.error("observation %s left out: %s", obs.raw or obs.name, exc)
+            continue
         if (not only or name in only) and name not in names:
             names.append(name)
     return names

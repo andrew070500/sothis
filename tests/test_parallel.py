@@ -171,3 +171,16 @@ def test_finished_reduction_is_skipped(tmp_path):
     assert not reduction_complete(dirs)
     (dirs.extr / ".reduction_state" / "b.done").write_text("")
     assert reduction_complete(dirs)
+
+
+def test_compressed_download_is_reported(tmp_path):
+    from sothis.layout import ProjectLayout
+    from sothis.stages.reduce import resolve
+
+    raw = tmp_path / "ESO" / "night"
+    raw.mkdir(parents=True)
+    (raw / "CRIRE.2025-09-27T01:00:00.000.fits.Z").write_bytes(b"\x1f\x9d")
+    cfg = _cfg(tmp_path, [{"raw": str(raw)}, {"name": "2022-04-11_M4368"}])
+    with pytest.raises(StepFailed, match="uncompress"):
+        resolve(cfg.observations[0], ProjectLayout(cfg.project))
+    assert parallel.night_names(cfg) == ["2022-04-11_M4368"]  # the other nights still run

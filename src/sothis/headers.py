@@ -66,14 +66,26 @@ def scan_raw(folder: Path) -> list[FrameInfo]:
     ESO downloads are named CRIRE.<date>.fits; pycrires renames them to
     CRIRES_SPEC_*.fits, so frames are picked by the INSTRUME keyword instead.
     """
+    compressed = compressed_frames(folder)
+    if compressed:
+        raise ValueError(
+            f"{folder} holds {len(compressed)} compressed frame(s) (*.fits.Z, as the ESO archive "
+            f"delivers them) that esorex cannot read. Decompress them first, e.g.\n"
+            f"    cd {folder} && uncompress *.fits.Z      (or: gzip -d *.fits.Z)"
+        )
     frames = []
-    for p in sorted(folder.glob("*.fits")) + sorted(folder.glob("*.fits.Z")):
+    for p in sorted(folder.glob("*.fits")):
         try:
             if str(fits.getval(p, "INSTRUME", 0)).strip().upper() == "CRIRES":
                 frames.append(read_frame(p))
         except (OSError, KeyError):
             continue
     return frames
+
+
+def compressed_frames(folder: Path) -> list[Path]:
+    """``*.fits.Z`` files in ``folder`` without a decompressed ``*.fits`` twin."""
+    return [p for p in sorted(folder.glob("*.fits.Z")) if not p.with_suffix("").exists()]
 
 
 def night_of(date_obs: str) -> str:

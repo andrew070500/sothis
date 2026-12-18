@@ -137,7 +137,18 @@ SOF files break on spaces, and molecfit cannot unpack its GDAS atmosphere
 profiles from such a path (it then silently falls back to an average
 profile). `sothis check` and `sothis reduce` refuse a project path with a space.
 
-## 6. Check the installation
+## 6. Compressed ESO downloads
+
+The ESO archive often delivers frames as `*.fits.Z`. esorex cannot read them,
+so decompress each download folder once before reducing:
+
+```bash
+cd ~/ESO/2025-09-27 && uncompress *.fits.Z     # or: gzip -d *.fits.Z
+```
+
+`sothis check` and `sothis status` name any folder that still holds them.
+
+## 7. Check the installation
 
 ```bash
 python -m pytest -q tests
