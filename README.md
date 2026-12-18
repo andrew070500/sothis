@@ -8,7 +8,7 @@ and one config file per target.
 ## Install
 
 ```bash
-git clone https://github.com/OWNER/sothis.git && cd sothis
+git clone https://github.com/andrew070500/sothis.git && cd sothis
 conda create -n sothis python=3.12 && conda activate sothis
 pip install -e ".[all]"          # or only what you need: .[crires_lm], .[extract], .[analyse]
 ```
