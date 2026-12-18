@@ -252,6 +252,12 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         for i in range(len(flux)):
             # First step, just linear
             mask = np.isfinite(flux[i])
+            if not mask.any():
+                # Order with no valid pixels (e.g. not extracted): give it a flat
+                # continuum and zero errors, which molecfit masks out.
+                flux[i] = 1.0
+                err[i] = 0.0
+                continue
             factor = np.nanpercentile(flux[i][mask], 99)
             flux[i] /= factor
             err[i] /= factor
@@ -261,6 +267,10 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         x = np.arange(flux.shape[1])
         for i in range(len(flux)):
             mask = np.isnan(flux[i])
+            if mask.all():
+                flux[i] = 1.0
+                err[i] = 0.0
+                continue
             flux[i, mask] = np.interp(x[mask], x[~mask], flux[i, ~mask], left=1, right=1)
             err[i, mask] = np.interp(x[mask], x[~mask], err[i, ~mask], left=0, right=0)
 
@@ -275,12 +285,20 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         for i in range(len(flux)):
             # First step, just linear
             mask = np.isfinite(flux[i])
+            if mask.sum() < 2:
+                flux[i] = 0.0
+                err[i] = 0.0
+                continue
             coef = np.polyfit(x[mask], flux[i, mask], 1)
             cont = np.polyval(coef, x)
             flux[i] -= cont
 
             # Second step, only use the bottom half of the points
             mask &= flux[i] < np.nanmedian(flux[i])
+            if mask.sum() < 2:
+                flux[i, flux[i] < 0] = np.nan
+                err[i, np.isnan(flux[i])] = 0
+                continue
             coef = np.polyfit(x[mask], flux[i, mask], 1)
             cont = np.polyval(coef, x)
             flux[i] -= cont
@@ -293,6 +311,10 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         x = np.arange(flux.shape[1])
         for i in range(len(flux)):
             mask = np.isnan(flux[i])
+            if mask.all():
+                flux[i] = 0.0
+                err[i] = 0.0
+                continue
             flux[i, mask] = np.interp(x[mask], x[~mask], flux[i, ~mask], left=0, right=0)
             err[i, mask] = np.interp(x[mask], x[~mask], err[i, ~mask], left=0, right=0)
 
@@ -401,10 +423,13 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
             upper = header[f"ESO INS WLEN MAX{order}"]
             mask = (~np.isfinite(wave[i])) | (wave[i] <= lower) | (wave[i] >= upper)
 
-            if(len(x[~mask])!=0):
+            if np.count_nonzero(~mask) >= 2:
                 wave[i, mask] = np.polyval(np.polyfit(x[~mask], wave[i, ~mask], 1), x[mask])
             else:
-                continue
+                # No usable wavelengths in this order: use the nominal range from
+                # the header so molecfit gets finite values (the flux is masked).
+                wave[i] = np.linspace(lower, upper, wave.shape[1])
+                flux[i] = np.nan
 
         flux[(~np.isfinite(flux))] = np.nan
         flux[(~np.isfinite(wave)) | (wave <= 0)] = np.nan

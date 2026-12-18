@@ -31,7 +31,11 @@ if __name__ == "__main__":
 
         orders = np.sort(tw_data["Order"])
         for order in orders:
-            spec = extr_data[f"{order:02}_01_SPEC"]
+            column = f"{order:02}_01_SPEC"
+            if column not in extr_data.names:
+                print(f"Order {order} of chip {chip} was not extracted; not plotted.")
+                continue
+            spec = np.array(extr_data[column], dtype=float)
             spec -= np.nanmin(spec[20:-20])
             spec /= np.nanmax(spec[20:-20])
             spec[:20] = np.nan
