@@ -7,11 +7,27 @@ running anything.
 
 ## 1. Python environment
 
+SOTHIS needs Python 3.11 or newer; conda is not required. A plain virtual
+environment works:
+
+```bash
+python3 -m venv ~/venvs/sothis
+source ~/venvs/sothis/bin/activate
+pip install --upgrade pip
+pip install -e ".[all]"
+```
+
+With conda instead:
+
 ```bash
 conda create -n sothis python=3.12
 conda activate sothis
 pip install -e ".[all]"
 ```
+
+If the machine's `python3` is older than 3.11, get a newer interpreter from
+the module system (`module load python/3.12`), `pyenv`, or `uv`
+(`uv venv --python 3.12 ~/venvs/sothis`).
 
 The extras can also be installed separately:
 
@@ -104,7 +120,7 @@ environment. Point SOTHIS at that interpreter:
 
 ```yaml
 pycrires:
-  python: ~/miniconda3/envs/pycrires/bin/python
+  python: ~/venvs/pycrires/bin/python   # or a conda env's bin/python
 ```
 
 ## 5. Paths

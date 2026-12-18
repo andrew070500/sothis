@@ -9,7 +9,7 @@ and one config file per target.
 
 ```bash
 git clone https://github.com/andrew070500/sothis.git && cd sothis
-conda create -n sothis python=3.12 && conda activate sothis
+python3 -m venv ~/venvs/sothis && source ~/venvs/sothis/bin/activate   # Python >= 3.11; conda also works
 pip install -e ".[all]"          # or only what you need: .[crires_lm], .[extract], .[analyse]
 ```
 

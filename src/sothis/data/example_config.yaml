@@ -25,11 +25,11 @@ reduce:
   # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out
   clean: false             # true: rebuild raw/ and extr/ from scratch
 
-# Only for reducer: pycrires (K/H/J). pycrires lives in its own conda env, so
-# SOTHIS runs its worker with that env's Python. Other options and their
+# Only for reducer: pycrires (K/H/J). pycrires lives in its own environment (venv or conda),
+# so SOTHIS runs its worker with that environment's Python. Other options and their
 # defaults: see DEFAULTS in src/sothis/adapters/pycrires/worker.py.
 # pycrires:
-#   python: ~/miniconda3/envs/pycrires/bin/python
+#   python: ~/venvs/pycrires/bin/python
 #   extraction: all_rows     # planets | all_rows | both; if unset, follows extract.extraction
 
 extract:                   # skipped for reducer: pycrires, which writes the spectra itself
