@@ -126,3 +126,30 @@ def test_crashed_extraction_is_redone(tmp_path, monkeypatch):
     assert len(calls) == 1 and not (dirs.root / ".extract_planets.running").exists()
     extract.extract_observation(cfg, dirs)  # finished now: skipped
     assert len(calls) == 1
+
+
+def test_reducer_chosen_per_night(tmp_path):
+    from sothis.stages.reduce import reducer_for
+
+    cfg = _cfg(tmp_path, [{"name": "2022-04-11_M4368"}, {"name": "2021-11-11_K2166"},
+                          {"name": "2023-01-01_L3340", "reducer": "pycrires"}])
+    assert cfg.reduce.reducer == "auto"
+    names = [reducer_for(cfg, o).name for o in cfg.observations]
+    assert names == ["crires_lm", "pycrires", "pycrires"]
+    cfg.reduce.reducer = "crires_lm"  # global choice still wins over auto
+    assert reducer_for(cfg, cfg.observations[1]).name == "crires_lm"
+
+
+def test_bands_analysed_separately(tmp_path):
+    from sothis.stages.analyse import Analysis, nights_by_band
+
+    cfg = _cfg(tmp_path, [{"name": "2022-04-11_M4368"}, {"name": "2023-01-01_L3340"},
+                          {"name": "2021-11-11_K2166"}])
+    groups = nights_by_band(cfg)
+    assert groups == {"LM": ["2022-04-11_M4368", "2023-01-01_L3340"], "K": ["2021-11-11_K2166"]}
+    an = Analysis(cfg, "K", groups["K"])
+    assert [d.name for d in an._obs()] == ["2021-11-11_K2166"]
+    assert an.spectra.name == "K" and an.results.name == "K" and an.plots.name == "K"
+    one = _cfg(tmp_path, [{"name": "2022-04-11_M4368"}])
+    assert list(nights_by_band(one)) == ["LM"]
+    assert Analysis(one).spectra.name == "spectra"  # one band: layout unchanged

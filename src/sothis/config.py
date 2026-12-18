@@ -26,6 +26,12 @@ def _path(value: str | None, base: Path) -> Path | None:
     return p if p.is_absolute() else (base / p).resolve()
 
 
+def band_of(setting: str | None) -> str:
+    """Band group of a CRIRES+ setting: 'LM' for L/M settings (reduced and analysed together), else its letter (K, H, J, Y)."""
+    letter = (setting or "?").strip()[:1].upper()
+    return "LM" if letter in ("L", "M") else letter
+
+
 @dataclass
 class Observation:
     """One night with one wavelength setting.
@@ -41,12 +47,13 @@ class Observation:
     setting: str | None = None
     exposure_time: float | None = None
     skip: bool = False
+    reducer: str | None = None  # override reduce.reducer for this night
 
 
 @dataclass
 class ReduceConfig:
     """The ``reduce:`` section: which reducer to use and its molecfit settings."""
-    reducer: str = "crires_lm"  # crires_lm | pycrires | hirise
+    reducer: str = "auto"  # auto (from the setting: L/M -> crires_lm, K/H/J/Y -> pycrires) | crires_lm | pycrires | hirise
     molecfit_backend: str = "auto"  # auto: patched native lib on macOS ARM, else podman container
     mf_wlc_max: float = 0.03  # MF_WLC_MAX, bound on molecfit wavelength coefficients
     molecfit_plugins: str | None = None  # esorex molecfit plugin dir; found under Homebrew if unset
@@ -296,6 +303,19 @@ class Config:
             ]
 
     # ------------------------------------------------------------------
+    def reducer_for(self, setting: str | None, obs: "Observation | None" = None) -> str:
+        """Reducer name for one night: its own ``reducer:``, else ``reduce.reducer``;
+        ``auto`` picks from the wavelength setting (L/M -> crires_lm, K/H/J/Y -> pycrires)."""
+        name = (obs.reducer if obs is not None and obs.reducer else None) or self.reduce.reducer
+        if name != "auto":
+            return name
+        band = band_of(setting)
+        if band == "LM":
+            return "crires_lm"
+        if band in ("K", "H", "J", "Y"):
+            return "pycrires"
+        raise ConfigError(f"Cannot choose a reducer for setting {setting!r}; set 'reducer:' for this observation")
+
     def extraction(self) -> str:
         """planets | all_rows | both, as set for the reducer in use."""
         if self.reduce.reducer == "pycrires":

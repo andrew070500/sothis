@@ -72,7 +72,13 @@ def cmd_check(args) -> int:
             dirs, info = resolve(obs, layout)
             s = info.get("summary")
             extra = f", {s.n_a} A + {s.n_b} B frames, DIT {s.dit}" if s else ""
-            print(f"  {dirs.name}: setting {info['setting']}, exposure {info['exposure_time']}{extra}")
+            try:
+                from .stages.reduce import reducer_for
+
+                rname = reducer_for(cfg, obs, info, layout).name
+            except StepFailed as exc:
+                rname, problems = f"? ({exc})", problems + 1
+            print(f"  {dirs.name}: setting {info['setting']}, exposure {info['exposure_time']}{extra}, reducer {rname}")
         except (StepFailed, ValueError, OSError) as exc:
             problems += 1
             print(f"  observation {obs.raw or obs.name}: {exc}")
@@ -159,11 +165,7 @@ def cmd_extract(args) -> int:
     cfg = _load(args)
     if _summary_mode(cfg, args):
         from .parallel import run_parallel
-        from .stages.reduce import get_reducer
 
-        if get_reducer(cfg).makes_spectra:
-            extract.run_stage(cfg)  # logs that extraction is skipped
-            return 0
         run_parallel(cfg, ["extract"], args.jobs, only=args.only,
                      extra={"extract": ["--force"] if args.force else []}, verbose=args.verbose)
         return 0
@@ -186,10 +188,8 @@ def cmd_run(args) -> int:
     cfg = _load(args)
     if _summary_mode(cfg, args):
         from .parallel import run_parallel
-        from .stages.reduce import get_reducer
 
-        stages = ["reduce"] if get_reducer(cfg).makes_spectra else ["reduce", "extract"]
-        run_parallel(cfg, stages, args.jobs, only=args.only, verbose=args.verbose)
+        run_parallel(cfg, ["reduce", "extract"], args.jobs, only=args.only, verbose=args.verbose)
     else:
         reduce.run_stage(cfg, only=args.only)
         extract.run_stage(cfg, only=args.only)

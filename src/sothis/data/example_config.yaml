@@ -20,7 +20,7 @@ observations:
   #   skip: true
 
 reduce:
-  reducer: crires_lm       # crires_lm (CRIRES+ L/M) | pycrires (K/H/J) | hirise (H band, not yet)
+  reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (not yet)
   molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
   mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
   # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out

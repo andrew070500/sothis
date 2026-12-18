@@ -13,7 +13,7 @@ from pathlib import Path
 from ..config import Config
 from ..layout import ObservationDirs, ProjectLayout
 from ..runner import StepFailed, require, run
-from .reduce import get_reducer, resolve
+from .reduce import get_reducer, reducer_for, resolve
 
 log = logging.getLogger("sothis")
 
@@ -85,15 +85,16 @@ def extract_observation(cfg: Config, dirs: ObservationDirs, force: bool = False)
 
 def run_stage(cfg: Config, only: list[str] | None = None, force: bool = False) -> None:
     """Run the extraction for every observation (or those in ``only``). Skipped when the reducer already writes spectra (pycrires)."""
-    reducer = get_reducer(cfg)
-    if reducer.makes_spectra:
-        log.info("== extract: skipped, the %s reducer already wrote the spectra", reducer.name)
-        return
+    get_reducer(cfg)  # unknown reducer name: fail early
     layout = ProjectLayout(cfg.project)
     for obs in cfg.observations:
         if obs.skip:
             continue
-        dirs, _ = resolve(obs, layout)
+        dirs, info = resolve(obs, layout)
         if only and dirs.name not in only:
+            continue
+        reducer = reducer_for(cfg, obs, info)
+        if reducer.makes_spectra:
+            log.info("== extract %s: skipped, the %s reducer already wrote the spectra", dirs.name, reducer.name)
             continue
         extract_observation(cfg, dirs, force=force)

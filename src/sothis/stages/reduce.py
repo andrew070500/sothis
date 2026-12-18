@@ -23,7 +23,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from ..config import Config, Observation
+from ..config import ConfigError, Config, Observation
 from ..headers import scan_raw, summarise_science
 from ..layout import ObservationDirs, ProjectLayout
 from ..runner import StepFailed, require, run
@@ -184,25 +184,66 @@ class CriresLMReducer(Reducer):
         _crires_lm(cfg, obs, dirs, info)
 
 
+
+class AutoReducer(Reducer):
+    """``reduce: reducer: auto``: each night gets crires_lm (L/M) or pycrires (K/H/J/Y) from its setting."""
+
+    name = "auto"
+    bands = "chosen per night from the setting"
+    ready = True
+
+    def tools(self):
+        """Tools of every reducer the configured nights need."""
+        tools = {}
+        layout = ProjectLayout(self.cfg.project)
+        for obs in self.cfg.observations:
+            if obs.skip:
+                continue
+            try:
+                tools.update(reducer_for(self.cfg, obs, layout=layout).tools())
+            except (StepFailed, ValueError, OSError):
+                continue
+        return tools
+
+
 REDUCERS: dict[str, type[Reducer]] = {
     k.name: k for k in (CriresLMReducer, PyCriresReducer, HiRISEReducer)
 }
 
 
-def get_reducer(cfg: Config) -> Reducer:
-    """Return the reducer named in ``reduce.reducer``. Raises StepFailed for an unknown name."""
+def get_reducer(cfg: Config, name: str | None = None) -> Reducer:
+    """Return the reducer called ``name`` (default ``reduce.reducer``; ``auto`` is checked
+    but needs a night, see :func:`reducer_for`). Raises StepFailed for an unknown name."""
+    name = name or cfg.reduce.reducer
+    if name == "auto":
+        return AutoReducer(cfg)
     try:
-        return REDUCERS[cfg.reduce.reducer](cfg)
+        return REDUCERS[name](cfg)
     except KeyError:
         raise StepFailed(
-            f"Unknown reducer '{cfg.reduce.reducer}'. Choose one of: {', '.join(REDUCERS)}"
+            f"Unknown reducer '{name}'. Choose auto or one of: {', '.join(REDUCERS)}"
         ) from None
+
+
+def reducer_for(cfg: Config, obs: Observation, info: dict | None = None,
+                layout: ProjectLayout | None = None) -> Reducer:
+    """The reducer for one night: its ``reducer:``, else ``reduce.reducer``, with ``auto``
+    chosen from the night's wavelength setting (L/M -> crires_lm, K/H/J/Y -> pycrires)."""
+    setting = (info or {}).get("setting")
+    if not setting:
+        dirs, info = resolve(obs, layout or ProjectLayout(cfg.project))
+        # nights given by folder name only: <date>_<setting>
+        setting = info.get("setting") or (dirs.name.rsplit("_", 1)[-1] if "_" in dirs.name else None)
+    try:
+        return get_reducer(cfg, cfg.reducer_for(setting, obs))
+    except ConfigError as exc:
+        raise StepFailed(str(exc)) from None
 
 
 def reduce_observation(cfg: Config, obs: Observation, layout: ProjectLayout) -> ObservationDirs:
     """Reduce one observation with the configured reducer and return its folders."""
     dirs, info = resolve(obs, layout)
-    reducer = get_reducer(cfg)
+    reducer = reducer_for(cfg, obs, info)
     log.info("== reduce %s with %s (setting %s)", dirs.name, reducer.name, info["setting"])
     if "summary" in info:
         s = info["summary"]

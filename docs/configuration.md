@@ -28,6 +28,7 @@ A list, one entry per night and wavelength setting.
 | `setting` | from headers | needed if the download holds several settings |
 | `exposure_time` | from headers | DIT to use if the download holds several |
 | `skip` | `false` | `true`: leave this observation out of reduce/extract (it can still be analysed) |
+| `reducer` | `reduce.reducer` | reducer for this night only (overrides the global one) |
 
 An entry with only `name` refers to a night already reduced into the project.
 
@@ -39,7 +40,7 @@ applied to each. `name` cannot be combined with a pattern.
 
 | key | default | meaning |
 |---|---|---|
-| `reducer` | `crires_lm` | `crires_lm` (CRIRES+ L/M), `pycrires` (K/H/J), `hirise` (planned) |
+| `reducer` | `auto` | `auto` (per night from the setting: L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` (planned) |
 | `molecfit_backend` | `auto` | `auto`, `native-patched`, `container`, `native`, `homebrew-clean`; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
 | `mf_wlc_max` | `0.03` | bound on the molecfit wavelength coefficients, in half-chip widths |
 | `molecfit_plugins` | found under Homebrew | esorex molecfit plugin folder |

@@ -17,7 +17,7 @@ Full setup (ESO tools, patched molecfit, container, petitRADTRANS):
 [docs/installation.md](docs/installation.md). Known issues and expected
 warnings: [docs/known_issues.md](docs/known_issues.md).
 
-Choose the reducer in the config (`reduce: reducer:`):
+The reducer is chosen per night from its setting (`reduce: reducer: auto`, the default), or set in the config:
 
 | reducer | data | status | needs | spectra made by |
 |---|---|---|---|---|

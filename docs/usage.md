@@ -53,6 +53,18 @@ command again:
 
 `--force` redoes finished work regardless.
 
+## Mixing bands
+
+One config can hold L/M and K/H/J nights together. With `reduce: reducer:
+auto` (the default) each night is reduced with `crires_lm` (L/M) or `pycrires`
+(K/H/J/Y), chosen from its setting; a night's own `reducer:` overrides that.
+`extract` skips the pycrires nights (pycrires extracts its own spectra). The
+analysis never merges different bands: with more than one band it runs once
+per band (L and M count as one band), writing to `spectra/<band>/`,
+`results/<band>/` and `plots/<band>/`. With one band the layout is unchanged.
+The CCF models in `analyse.models` are used for every band, so they must cover
+all the wavelength ranges.
+
 ## Many nights in parallel
 
 List every night in the config (or use a pattern, `raw: ~/ESO/*`), then

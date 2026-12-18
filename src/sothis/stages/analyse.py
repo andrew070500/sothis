@@ -37,7 +37,7 @@ from pathlib import Path
 from ..config import Config, ConfigError, ModelSpec
 from ..layout import ObservationDirs, ProjectLayout
 from ..runner import StepFailed, require, run
-from .reduce import get_reducer, resolve
+from .reduce import get_reducer, reducer_for, resolve
 
 log = logging.getLogger("sothis")
 
@@ -116,19 +116,31 @@ class Analysis:
     ``force`` (redo even if the output exists); :func:`run_stage` calls them in
     order.
     """
-    def __init__(self, cfg: Config):
-        """Set up paths and the environment passed to the analysis scripts."""
+    def __init__(self, cfg: Config, band: str | None = None, nights: list[str] | None = None):
+        """Set up paths and the environment passed to the analysis scripts.
+
+        With ``band`` (several bands in one config) only ``nights`` are used and
+        spectra/results/plots go to ``<band>`` subfolders, so different bands
+        are never merged or cross-correlated together.
+        """
         self.cfg = cfg
         self.a = cfg.analyse
         self.modes = cfg.analysis_modes()
         self.layout = ProjectLayout(cfg.project)
-        self.spectra = cfg.project / "spectra"
+        self.band = band
+        self.nights = nights
+        sub = band or ""
+        self.spectra = cfg.project / "spectra" / sub
+        self.results = self.layout.results / sub
+        self.plots = self.layout.plots / sub
+        self.results.mkdir(parents=True, exist_ok=True)
+        self.plots.mkdir(parents=True, exist_ok=True)
         self.stars = cfg.project / "stars"
         self.models_dir = cfg.project / "models"
         self.logfile = self.layout.logs / "analyse.log"
         self.env = {
-            "SOTHIS_PLOTS": str(self.layout.plots),
-            "SOTHIS_RESULTS": str(self.layout.results),
+            "SOTHIS_PLOTS": str(self.plots),
+            "SOTHIS_RESULTS": str(self.results),
             "SOTHIS_LOGS": str(self.layout.logs),
             "MPLBACKEND": "Agg",
         }
@@ -138,7 +150,8 @@ class Analysis:
     # -- helpers --------------------------------------------------------
     def _obs(self) -> list[ObservationDirs]:
         """Folders of the observations not marked ``skip``."""
-        return [resolve(obs, self.layout)[0] for obs in self.cfg.observations if not obs.skip]
+        dirs = [resolve(obs, self.layout)[0] for obs in self.cfg.observations if not obs.skip]
+        return [d for d in dirs if self.nights is None or d.name in self.nights]
 
     def _script(self, name: str, *args: str, what: str | None = None) -> None:
         """Run analysis script ``name`` with ``args`` (cwd = the scripts folder), logging to ``logs/analyse.log``."""
@@ -222,7 +235,8 @@ class Analysis:
         if star.exists():
             return
         star.mkdir(parents=True)
-        if get_reducer(self.cfg).makes_spectra:
+        obs = next(o for o in self.cfg.observations if resolve(o, self.layout)[0].name == dirs.name)
+        if reducer_for(self.cfg, obs, layout=self.layout).makes_spectra:
             # pycrires nights: star.dat is the extracted (not telluric-corrected)
             # star. Repack it as the cr2res table locate_telluric_lines reads.
             src = require(dirs.root / "star.dat", f"Run 'sothis reduce' for {dirs.name} first.")
@@ -340,7 +354,7 @@ class Analysis:
         co = dict(self.a.ccf_options)
         map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
-        results = self.layout.results
+        results = self.results
         for model in models:
             tag = model_tag(model)
             for name in names:
@@ -368,7 +382,7 @@ class Analysis:
         """Run the all-rows CCF detection map for one model into ``results/ccf_map_<species>_<vmr>/`` and copy its png to ``plots/``."""
         from ..analysis.ccf_map import run_ccf_map
 
-        dest = self.layout.results / f"ccf_map_{tag}"
+        dest = self.results / f"ccf_map_{tag}"
         if not force and not _outdated(dest / "detection_map.npz", self.merged(name), model):
             return
         merged = require(self.merged(name), "Run the merge step first.")
@@ -393,7 +407,7 @@ class Analysis:
         except (OSError, ValueError, RuntimeError) as exc:
             raise StepFailed(f"ccf map {tag}: {exc} (row logs in {dest / 'logs'})") from exc
         if (dest / "detection_map.png").exists():
-            shutil.copy2(dest / "detection_map.png", self.layout.plots / f"ccf_map_{tag}.png")
+            shutil.copy2(dest / "detection_map.png", self.plots / f"ccf_map_{tag}.png")
 
     def _exotic_reference(self, model: Path) -> None:
         """weighted_ccf_refactored needs weights/w_dict_ref_H2O.csv for species other than H2O/CO."""
@@ -419,8 +433,8 @@ class Analysis:
         """Plot every ``results/*.ccf`` (CCF and anti-CCF in S/N) to ``plots/<name>.png``."""
         from ..analysis.plot import plot_ccf
 
-        for ccf in sorted(self.layout.results.glob("*.ccf")):
-            png = self.layout.plots / f"{ccf.stem}.png"
+        for ccf in sorted(self.results.glob("*.ccf")):
+            png = self.plots / f"{ccf.stem}.png"
             if not force and not _outdated(png, ccf):
                 continue
             parts = ccf.stem.rsplit("_", 2)  # <spectrum>_<species>_<vmr>
@@ -464,10 +478,28 @@ def run_stage(cfg: Config, steps: list[str] | None = None, force: bool = False) 
     bad = set(steps) - set(STEPS)
     if bad:
         raise StepFailed(f"Unknown analyse steps {sorted(bad)}; choose from {STEPS}")
-    an = Analysis(cfg)
-    an.layout.create()
-    log.info("== analyse: spectra %s", " + ".join(an.modes))
-    for step in STEPS:  # always in pipeline order
-        if step in steps:
-            log.info("== analyse: %s", step)
-            getattr(an, step)(force)
+    groups = nights_by_band(cfg)
+    ProjectLayout(cfg.project).create()
+    for band, nights in groups.items():
+        an = Analysis(cfg, band, nights) if len(groups) > 1 else Analysis(cfg)
+        where = f" ({band} band: {len(nights)} night(s), outputs in */{band}/)" if len(groups) > 1 else ""
+        log.info("== analyse: spectra %s%s", " + ".join(an.modes), where)
+        for step in STEPS:  # always in pipeline order
+            if step in steps:
+                log.info("== analyse: %s%s", step, f" [{band}]" if len(groups) > 1 else "")
+                getattr(an, step)(force)
+
+
+def nights_by_band(cfg: Config) -> dict[str, list[str]]:
+    """Night folder names grouped by band (L/M together, K, H, J, Y), from the setting or the folder name."""
+    from ..config import band_of
+
+    layout = ProjectLayout(cfg.project)
+    groups: dict[str, list[str]] = {}
+    for obs in cfg.observations:
+        if obs.skip:
+            continue
+        dirs, info = resolve(obs, layout)
+        setting = info.get("setting") or (dirs.name.rsplit("_", 1)[-1] if "_" in dirs.name else None)
+        groups.setdefault(band_of(setting), []).append(dirs.name)
+    return groups or {"": []}
