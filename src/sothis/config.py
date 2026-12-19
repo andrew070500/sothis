@@ -56,6 +56,7 @@ class ReduceConfig:
     reducer: str = "auto"  # auto (from the setting: L/M -> crires_lm, K/H/J/Y -> pycrires) | crires_lm | pycrires | hirise
     molecfit_backend: str = "auto"  # auto: patched native lib on macOS ARM, else podman container
     mf_wlc_max: float = 0.03  # MF_WLC_MAX, bound on molecfit wavelength coefficients
+    gdas_profile: str = "auto"  # molecfit GDAS_PROFILE: auto (download, else monthly average) | none (monthly average)
     molecfit_plugins: str | None = None  # esorex molecfit plugin dir; found under Homebrew if unset
     clean: bool = False  # True: delete SOTHIS-made raw/ and extr/ before reducing
 

@@ -1,6 +1,7 @@
 """
 Prepare data for molecfit
 """
+import os
 import sys
 from os.path import dirname
 from typing import Any, Dict
@@ -501,6 +502,12 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         esorex.recipe_parameters["FIT_CONTINUUM"] = "1"
         esorex.recipe_parameters["CONTINUUM_N"] = "0"
         esorex.recipe_parameters["FIT_WLC"] = "1"
+        # GDAS atmosphere profile: "auto" downloads it (falls back to the
+        # monthly average offline); "none" always uses the monthly average,
+        # e.g. on machines without access to ESO's GDAS server.
+        gdas = os.environ.get("MF_GDAS_PROFILE", "").strip()
+        if gdas and gdas != "auto":
+            esorex.recipe_parameters["GDAS_PROFILE"] = gdas
         esorex.recipe_parameters["WLC_N"] = 1
         esorex.recipe_parameters["WLC_CONST"] = 0
         esorex.recipe_parameters["LIST_MOLEC"] = ",".join(molecules)

@@ -23,6 +23,7 @@ reduce:
   reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (not yet)
   molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
   mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
+  gdas_profile: auto       # auto (download GDAS, monthly average if offline) | none (monthly average; use if ESO's server is unreachable)
   # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out
   clean: false             # true: rebuild raw/ and extr/ from scratch
 
