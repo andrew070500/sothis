@@ -195,3 +195,19 @@ def test_stage_raw_removes_dangling_links(tmp_path):
     (src / "a.fits").write_bytes(b"")
     stage_raw(src, raw)
     assert sorted(p.name for p in raw.iterdir()) == ["a.fits"]
+
+
+def test_stage_raw_skips_other_settings(tmp_path):
+    import os
+    from astropy.io import fits
+    from sothis.adapters.pycrires.reducer import stage_raw
+    src = tmp_path / "eso"; src.mkdir()
+    raw = tmp_path / "raw"; raw.mkdir()
+    for name, wl in (("k.fits", "K2192"), ("y.fits", "Y1029"), ("dark.fits", None)):
+        h = fits.Header()
+        if wl:
+            h["HIERARCH ESO INS WLEN ID"] = wl
+        fits.PrimaryHDU(header=h).writeto(src / name)
+    os.symlink(src / "y.fits", raw / "old_y.fits")  # from an earlier run
+    stage_raw(src, raw, "K2192")
+    assert sorted(p.name for p in raw.iterdir()) == ["dark.fits", "k.fits"]

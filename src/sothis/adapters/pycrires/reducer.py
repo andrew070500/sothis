@@ -99,12 +99,25 @@ def tools(cfg) -> dict[str, str | None]:
     return found
 
 
-def stage_raw(source: Path, raw: Path) -> int:
+def _wlen_id(path) -> str | None:
+    """INS WLEN ID of a FITS file (None if it has none or cannot be read)."""
+    try:
+        return fits.getheader(path, 0).get("HIERARCH ESO INS WLEN ID")
+    except OSError:
+        return None
+
+
+def stage_raw(source: Path, raw: Path, setting: str | None = None) -> int:
     """Link every FITS file of the ESO download into ``raw``, under its ORIGFILE name.
 
     pycrires renames ARCFILE names (CRIRE.*.fits) to ORIGFILE names in place;
     linking under the final name means the download is never renamed and a
     re-run does not create a second link for the same frame.
+
+    With ``setting``, frames of another wavelength setting are not linked (and
+    links to them from earlier runs are removed): pycrires takes the setting
+    of the first frame it finds, so a stray frame of another setting gives a
+    wrong telluric model range or trace table.
     """
     raw.mkdir(parents=True, exist_ok=True)
     # Drop links whose target is gone (files moved, renamed or decompressed in
@@ -112,9 +125,13 @@ def stage_raw(source: Path, raw: Path) -> int:
     for link in raw.iterdir():
         if link.is_symlink() and not link.exists():
             link.unlink()
+        elif setting and link.is_symlink() and _wlen_id(link) not in (None, setting):
+            link.unlink()
     n = 0
     for p in sorted(source.iterdir()):
         if not p.is_file() or not p.name.endswith((".fits", ".fits.Z", ".fits.gz")):
+            continue
+        if setting and _wlen_id(p) not in (None, setting):
             continue
         name = p.name
         try:
@@ -150,7 +167,7 @@ def reduce(cfg, obs, dirs, info, force: str | None = None) -> None:
                 shutil.rmtree(d)
     if obs.raw is not None:
         n = stage_raw(require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive."),
-                      dirs.raw)
+                      dirs.raw, info.get("setting") or dirs.name.split("_", 1)[-1])
         if n:
             log.info("   linked %d raw files into %s", n, dirs.raw)
     require(dirs.raw, "No raw/ folder: give 'raw:' for this observation in the config.")
