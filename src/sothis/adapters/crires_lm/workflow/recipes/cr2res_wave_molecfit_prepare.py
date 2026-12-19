@@ -322,6 +322,18 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         return flux, err
 
     @staticmethod
+    def orders_in_band(wave, lo, hi, min_fraction=0.5):
+        """Orders (wavelengths in micron) with at least ``min_fraction`` of their range inside [lo, hi]."""
+        inside = np.zeros(len(wave), dtype=bool)
+        for i, w in enumerate(wave):
+            w = w[np.isfinite(w)]
+            if not w.size or w.max() <= w.min():
+                continue
+            overlap = min(w.max(), hi) - max(w.min(), lo)
+            inside[i] = overlap >= min_fraction * (w.max() - w.min())
+        return inside
+
+    @staticmethod
     def non_overlapping_orders(wave, valid, max_overlap=0.1):
         """Boolean mask of orders to keep so that no two wavelength ranges overlap
         by more than ``max_overlap`` of the narrower range; of an overlapping
@@ -525,6 +537,23 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
             if not usable.any():
                 raise ValueError("No order has usable pixels for molecfit")
             wave, flux, err, mapping = wave[usable], flux[usable], err[usable], mapping[usable]
+
+        # Leave out orders inside the saturated 4.3 um CO2 band. CO2 is not in
+        # LIST_MOLEC, so molecfit cannot model them; their wavelength fit runs
+        # away until LBLRTM fails (bestnorm 1e12, "Recipe failed!, error(15)").
+        # Upstream removes these orders per setting (orders_to_remove); this
+        # covers settings without an entry. MF_EXCLUDE_UM="lo-hi" (micron)
+        # changes the band, MF_EXCLUDE_UM=none switches it off.
+        band = os.environ.get("MF_EXCLUDE_UM", "4.20-4.35").strip().lower()
+        if band not in ("", "none"):
+            lo, hi = (float(v) for v in band.split("-"))
+            inside = self.orders_in_band(wave, lo, hi)
+            if inside.all():
+                raise ValueError(f"Every order lies in the excluded band {lo}-{hi} um")
+            for chip, order in zip(mapping["CHIP"][inside], mapping["ORDER"][inside]):
+                Msg.warning(self.name, f"Chip {chip} order {order}: inside the {lo}-{hi} um CO2 band, left out of the molecfit fit")
+            keep = ~inside
+            wave, flux, err, mapping = wave[keep], flux[keep], err[keep], mapping[keep]
 
         # Leave out orders whose wavelength range overlaps another order's
         # (e.g. a duplicated or badly calibrated order at a detector edge).

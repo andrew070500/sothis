@@ -49,3 +49,11 @@ def test_m4416_like_overlap():
     valid = np.ones_like(wave, dtype=bool)
     valid[2, :30] = False
     assert r.non_overlapping_orders(wave, valid).tolist() == [True, True, False, True]
+
+
+def test_co2_band_orders():
+    r = load_recipe("cr2res_wave_molecfit_prepare")
+    x = np.linspace(0, 1, 50)
+    wave = np.array([4.1612 + 0.0326 * x, 4.1954 + 0.0313 * x, 4.2283 + 0.0299 * x,
+                     4.2589 + 0.029 * x, 4.508 + 0.035 * x])
+    assert r.orders_in_band(wave, 4.20, 4.35).tolist() == [False, True, True, True, False]
