@@ -107,6 +107,7 @@ class CRIRESLMAdapter(Adapter):
             outdir=output_directory,
             target=dataset.target,
             exposure_time=dataset.exp_time,
+            overwrite=True,  # restartable: finished stages stay skipped
         )
         
         return Path(output_directory)

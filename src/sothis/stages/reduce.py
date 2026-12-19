@@ -292,6 +292,14 @@ def _crires_lm(cfg: Config, obs: Observation, dirs: ObservationDirs, info: dict)
     from ..datasets import RawDataset
 
     raw = RawDataset(obs.raw)
+    setting = dirs.name.split("_", 1)[-1]
+    raw_setting = getattr(raw, "setting", setting)
+    if isinstance(raw_setting, set) and setting in raw_setting:
+        others = sorted(raw_setting - {setting})
+        dropped = [f for f in raw.files if f.is_science and f.wave_setting != setting]
+        raw.files = [f for f in raw.files if f not in dropped]
+        log.warning("   %s holds science frames of several settings; using %s, "
+                    "ignoring %d frame(s) of %s", obs.raw, setting, len(dropped), ", ".join(others))
     name = raw.name
     if not isinstance(name, str) or name != dirs.name:
         raise StepFailed(

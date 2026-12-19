@@ -116,12 +116,18 @@ class RawDataset:
             if f.is_science
         ]
         
-        date = self._unique(
+        dates = sorted({
             f.date_obs.split("T")[0]
             for f in science
-        )
-        
-        return '_'.join([str(date), self.setting])
+            if f.date_obs
+        })
+        date = dates[0] if dates else None  # UT date of the first science frame
+
+        setting = self.setting
+        if isinstance(setting, set):
+            setting = "+".join(sorted(setting)) or None
+
+        return '_'.join([str(date), str(setting)])
     
     @property
     def seeing(self):

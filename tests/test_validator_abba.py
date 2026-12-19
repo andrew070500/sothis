@@ -75,3 +75,31 @@ def test_sort_files_nothing_left(tmp_path):
     ds = SimpleNamespace(path=src, files=[])
     with pytest.raises(FileNotFoundError):
         sort_files(ds, tmp_path / "night")
+
+
+def test_rawdataset_name_with_mixed_settings_and_dates():
+    from sothis.datasets.rawdataset import RawDataset
+    ds = RawDataset.__new__(RawDataset)
+    ds.files = [
+        SimpleNamespace(is_science=True, wave_setting="M4416", date_obs="2025-10-02T00:10:00"),
+        SimpleNamespace(is_science=True, wave_setting="M4416", date_obs="2025-10-01T23:50:00"),
+        SimpleNamespace(is_science=True, wave_setting="L3262", date_obs="2025-10-01T23:00:00"),
+    ]
+    assert ds.name == "2025-10-01_L3262+M4416"
+    ds.files = ds.files[:2]
+    assert ds.name == "2025-10-01_M4416"
+
+
+def test_generator_regenerates_without_terminal(tmp_path, monkeypatch):
+    import io
+    from sothis.adapters.crires_lm.workflow.src import make_calibration_sofs_patched as g
+    (tmp_path / "reduce_cals.sh").write_text("old")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    called = {}
+    def stop(*a, **k):
+        called["read"] = True
+        raise RuntimeError("stop")
+    monkeypatch.setattr(g, "_read", stop)
+    with pytest.raises(RuntimeError):
+        g.make_calibration_sofs("M4416", str(tmp_path), str(tmp_path))
+    assert called["read"]  # went on to regenerate instead of prompting

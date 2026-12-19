@@ -95,13 +95,14 @@ from .sof import SofFile
 from .reduction_files import ReductionFiles, IndividualFrameFiles
 
 import argparse
+import sys
 
 
 # -----------------------------------------------------------------------------
 # Main routine
 # -----------------------------------------------------------------------------
 
-def make_calibration_sofs(wl_setting, rawdir, outdir, target=None, exposure_time=None):
+def make_calibration_sofs(wl_setting, rawdir, outdir, target=None, exposure_time=None, overwrite=None):
     """
     Prepare SOF files and a reduction shell script for a set of raw CRIRES+
     calibration files. See the module docstring for full details.
@@ -124,7 +125,9 @@ def make_calibration_sofs(wl_setting, rawdir, outdir, target=None, exposure_time
           - True  : always regenerate everything from scratch.
           - False : never regenerate; just return the existing script path.
           - None (default) : ask interactively (input()) if a previous
-            run is detected.
+            run is detected and stdin is a terminal; regenerate otherwise.
+        Regenerating keeps ``.reduction_state``, so finished stages are
+        still skipped when the new script runs.
 
     Returns
     -------
@@ -144,12 +147,15 @@ def make_calibration_sofs(wl_setting, rawdir, outdir, target=None, exposure_time
 
     if os.path.exists(shell_script):
 
-        answer = input(
-            f"Reduction outputs already exist in '{outdir}' "
-            f"(found '{shell_script}'). Overwrite and regenerate "
-            f"from scratch? [y/N]: "
-        ).strip().lower()
-        overwrite = answer in ("y", "yes")
+        if overwrite is None:
+            if sys.stdin is not None and sys.stdin.isatty():
+                answer = input(
+                    f"A reduction script already exists in '{outdir}'. Regenerate "
+                    f"the SOF files and script (finished stages are kept)? [Y/n]: "
+                ).strip().lower()
+                overwrite = answer not in ("n", "no")
+            else:
+                overwrite = True
 
         if not overwrite:
             print(
