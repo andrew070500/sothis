@@ -107,6 +107,11 @@ def stage_raw(source: Path, raw: Path) -> int:
     re-run does not create a second link for the same frame.
     """
     raw.mkdir(parents=True, exist_ok=True)
+    # Drop links whose target is gone (files moved, renamed or decompressed in
+    # the download since the last run); pycrires would crash reading them.
+    for link in raw.iterdir():
+        if link.is_symlink() and not link.exists():
+            link.unlink()
     n = 0
     for p in sorted(source.iterdir()):
         if not p.is_file() or not p.name.endswith((".fits", ".fits.Z", ".fits.gz")):

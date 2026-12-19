@@ -184,3 +184,14 @@ def test_compressed_download_is_reported(tmp_path):
     with pytest.raises(StepFailed, match="uncompress"):
         resolve(cfg.observations[0], ProjectLayout(cfg.project))
     assert parallel.night_names(cfg) == ["2022-04-11_M4368"]  # the other nights still run
+
+
+def test_stage_raw_removes_dangling_links(tmp_path):
+    import os
+    from sothis.adapters.pycrires.reducer import stage_raw
+    src = tmp_path / "eso"; src.mkdir()
+    raw = tmp_path / "raw"; raw.mkdir()
+    os.symlink(tmp_path / "gone.fits", raw / "CRIRES_OBS_SLIT273_0029.fits")
+    (src / "a.fits").write_bytes(b"")
+    stage_raw(src, raw)
+    assert sorted(p.name for p in raw.iterdir()) == ["a.fits"]
