@@ -25,3 +25,27 @@ def test_sky_normalisation_with_empty_order():
     flux, err = r.normalize_spectrum_sky(wave, flux, err)
     assert np.isfinite(flux).all()
     assert (err[1] == 0).all()
+
+
+def test_overlapping_orders_are_dropped():
+    r = load_recipe("cr2res_wave_molecfit_prepare")
+    x = np.linspace(0, 1, 50)
+    wave = np.array([
+        3.381 + 0.026 * x,
+        3.6359 + 0.027 * x,   # duplicate of the next one
+        3.6359 + 0.027 * x,
+        3.6644 + 0.026 * x,   # neighbour, no overlap
+    ])
+    valid = np.ones_like(wave, dtype=bool)
+    valid[2, :10] = False      # fewer valid pixels -> this one goes
+    keep = r.non_overlapping_orders(wave, valid)
+    assert keep.tolist() == [True, True, False, True]
+
+
+def test_m4416_like_overlap():
+    r = load_recipe("cr2res_wave_molecfit_prepare")
+    x = np.linspace(0, 1, 50)
+    wave = np.array([4.1138 + 0.023 * x, 4.3565 + 0.0413 * x, 4.3796 + 0.046 * x, 4.4304 + 0.025 * x])
+    valid = np.ones_like(wave, dtype=bool)
+    valid[2, :30] = False
+    assert r.non_overlapping_orders(wave, valid).tolist() == [True, True, False, True]

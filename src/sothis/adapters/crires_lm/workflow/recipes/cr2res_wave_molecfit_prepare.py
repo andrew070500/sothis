@@ -321,6 +321,37 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
 
         return flux, err
 
+    @staticmethod
+    def non_overlapping_orders(wave, valid, max_overlap=0.1):
+        """Boolean mask of orders to keep so that no two wavelength ranges overlap
+        by more than ``max_overlap`` of the narrower range; of an overlapping
+        pair the order with fewer ``valid`` pixels is dropped."""
+        n = len(wave)
+        keep = np.ones(n, dtype=bool)
+        ranges = []
+        for i in range(n):
+            w = wave[i][np.isfinite(wave[i])]
+            ranges.append((w.min(), w.max()) if w.size else (np.nan, np.nan))
+        counts = np.asarray(valid).sum(axis=1)
+        order = np.argsort([np.nanmean(r) for r in ranges])
+        prev = None
+        for i in order:
+            lo, hi = ranges[i]
+            if not np.isfinite(lo):
+                continue
+            if prev is not None:
+                plo, phi = ranges[prev]
+                overlap = min(hi, phi) - max(lo, plo)
+                width = min(hi - lo, phi - plo)
+                if width > 0 and overlap > max_overlap * width:
+                    drop = i if counts[i] <= counts[prev] else prev
+                    keep[drop] = False
+                    if drop == prev:
+                        prev = i
+                    continue
+            prev = i
+        return keep
+
     def prepare_fits(
         self, header, wave, flux, parameters, err=None, sort=True, mapping=None
     ):
@@ -494,6 +525,18 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
             if not usable.any():
                 raise ValueError("No order has usable pixels for molecfit")
             wave, flux, err, mapping = wave[usable], flux[usable], err[usable], mapping[usable]
+
+        # Leave out orders whose wavelength range overlaps another order's
+        # (e.g. a duplicated or badly calibrated order at a detector edge).
+        # molecfit assigns pixels to fit ranges by wavelength, so the second of
+        # two overlapping ranges ends up with "all weights = 0" and
+        # molecfit_model stops with "Data not found". Of each overlapping pair
+        # the order with fewer usable pixels is dropped.
+        keep = self.non_overlapping_orders(wave, err > 0)
+        if not keep.all():
+            for chip, order in zip(mapping["CHIP"][~keep], mapping["ORDER"][~keep]):
+                Msg.warning(self.name, f"Chip {chip} order {order}: wavelength range overlaps another order, left out of the molecfit fit")
+            wave, flux, err, mapping = wave[keep], flux[keep], err[keep], mapping[keep]
 
         # Initialize the recipe parameters
         molecules = ["H2O", "CH4", "N2O"]
