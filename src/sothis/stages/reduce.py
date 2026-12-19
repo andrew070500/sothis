@@ -273,6 +273,25 @@ def reduce_observation(cfg: Config, obs: Observation, layout: ProjectLayout) -> 
     return dirs
 
 
+def _keep_one_exposure_time(raw, wanted, folder) -> None:
+    """Keep only science frames of one exposure time: ``wanted`` (config or headers)
+    if it occurs, else the most common one. The CRIRES_LM workflow reduces one
+    exposure time per night."""
+    from collections import Counter
+    science = [f for f in raw.files if f.is_science and f.exp_time is not None]
+    counts = Counter(float(f.exp_time) for f in science)
+    keep = None
+    if wanted is not None:
+        keep = next((t for t in counts if abs(t - float(wanted)) < 1e-6), None)
+    if keep is None:
+        keep = counts.most_common(1)[0][0]
+    dropped = [f for f in science if abs(float(f.exp_time) - keep) > 1e-6]
+    raw.files = [f for f in raw.files if f not in dropped]
+    others = ", ".join(f"{t:g} s" for t in sorted(counts) if t != keep)
+    log.warning("   %s holds science frames with several exposure times; using %g s, "
+                "ignoring %d frame(s) with %s", folder, keep, len(dropped), others)
+
+
 def _crires_lm(cfg: Config, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
     """Reduce with the RawDataset/adapter API: RawDataset -> CRIRESLMAdapter.reduce().
 
@@ -301,6 +320,9 @@ def _crires_lm(cfg: Config, obs: Observation, dirs: ObservationDirs, info: dict)
         raw.files = [f for f in raw.files if f not in dropped]
         log.warning("   %s holds science frames of several settings; using %s, "
                     "ignoring %d frame(s) of %s", obs.raw, setting, len(dropped), ", ".join(others))
+    exp_times = getattr(raw, "exp_time", None)
+    if isinstance(exp_times, set):
+        _keep_one_exposure_time(raw, info.get("exposure_time"), obs.raw)
     name = raw.name
     if not isinstance(name, str) or name != dirs.name:
         raise StepFailed(

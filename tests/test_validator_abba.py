@@ -103,3 +103,14 @@ def test_generator_regenerates_without_terminal(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         g.make_calibration_sofs("M4416", str(tmp_path), str(tmp_path))
     assert called["read"]  # went on to regenerate instead of prompting
+
+
+def test_keep_one_exposure_time():
+    from sothis.stages.reduce import _keep_one_exposure_time
+    f = lambda t, sci=True: SimpleNamespace(is_science=sci, exp_time=t)
+    raw = SimpleNamespace(files=[f(20), f(20), f(20), f(10), f(None, False)])
+    _keep_one_exposure_time(raw, None, "x")
+    assert [x.exp_time for x in raw.files] == [20, 20, 20, None]
+    raw = SimpleNamespace(files=[f(20), f(20), f(10)])
+    _keep_one_exposure_time(raw, 10, "x")
+    assert [x.exp_time for x in raw.files] == [10]
