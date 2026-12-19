@@ -409,6 +409,8 @@ class cr2res_wave_molecfit_apply(PyRecipe, CR2RES_RECIPE):
                 ]))
                 xs, ys, zs, os = [], [], [], []
                 for order in tqdm(orders, leave=False, desc="Order", file=orig_stdout, dynamic_ncols=True):
+                    if assignment and (chip, order) not in assignment:
+                        Msg.warning(self.name, f"Chip {chip} order {order}: not in the order table for {wl_set}; using the stellar molecfit solution")
                     source = assignment.get((chip, order), self.STAR)
                     if source == self.STAR:
                         candidates = [(mapping_star, model_star), (mapping_sky, model_sky)]
@@ -422,14 +424,14 @@ class cr2res_wave_molecfit_apply(PyRecipe, CR2RES_RECIPE):
                         if len(rows):
                             break
                     else:
-                        # order left out of the molecfit fit: keep the cr2res wavelengths
+                        Msg.warning(self.name, f"Chip {chip} order {order}: not fitted by molecfit; keeping the cr2res wavelength solution")
                         continue
                     idx = rows["MOLECFIT"][0]
                     column = self.get_table_column(order, 1, "WL")
 
                     mlambda = model[model["CHIP"] == idx]["MLAMBDA"] * 1000
                     if(mlambda.size == 0) or np.all(mlambda == 0):
-                        #raise ValueError(f"Skipping CHIP {chip} ORDER {order}: no valid Molecfit solution")
+                        Msg.warning(self.name, f"Chip {chip} order {order}: no valid molecfit solution; keeping the cr2res wavelength solution")
                         continue
 
                     data[column] = mlambda
