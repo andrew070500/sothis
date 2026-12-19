@@ -482,6 +482,19 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         # Convert the wavelength in micron for Molecfit
         wave *= 0.001
 
+        # Leave out orders with (almost) no usable pixels: molecfit stops with
+        # "Data not found" on a fit range that is entirely masked. Those orders
+        # keep their cr2res wavelength solution in cr2res_wave_molecfit_apply.
+        min_valid = 100
+        valid = (err > 0) & np.isfinite(flux) & np.isfinite(wave)
+        usable = valid.sum(axis=1) >= min_valid
+        if not usable.all():
+            for chip, order in zip(mapping["CHIP"][~usable], mapping["ORDER"][~usable]):
+                Msg.warning(self.name, f"Chip {chip} order {order}: fewer than {min_valid} usable pixels, left out of the molecfit fit")
+            if not usable.any():
+                raise ValueError("No order has usable pixels for molecfit")
+            wave, flux, err, mapping = wave[usable], flux[usable], err[usable], mapping[usable]
+
         # Initialize the recipe parameters
         molecules = ["H2O", "CH4", "N2O"]
         esorex = Pyesorex()

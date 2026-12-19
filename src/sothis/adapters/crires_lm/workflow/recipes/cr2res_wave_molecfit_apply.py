@@ -389,31 +389,42 @@ class cr2res_wave_molecfit_apply(PyRecipe, CR2RES_RECIPE):
         mapping_star = mapping_star[1].data
         model_star = model_star[1].data
 
-        chips = np.unique(mapping_sky["CHIP"])
+        chips = np.unique(np.concatenate([mapping_sky["CHIP"], mapping_star["CHIP"]]))
         wl_set = header["ESO INS WLEN ID"]
         try:
             assignment = self.ASSIGNMENT[wl_set]
         except KeyError:
-            raise ValueError(f"Unexpected wavelength setting {wl_set}")
+            # Setting without a star/sky table: take every order from the
+            # stellar fit (as for M4187), falling back to the sky fit.
+            Msg.warning(self.name, f"No star/sky order table for {wl_set}; using the stellar molecfit solution for every order")
+            assignment = {}
 
         with self.redirect_stdout_tqdm() as orig_stdout:
             for chip in tqdm(chips, desc="Detector", file=orig_stdout, dynamic_ncols=True):
                 ext = self.get_chip_extension(chip)
                 data = spectrum[ext].data
-                orders = np.unique(mapping_sky[mapping_sky["CHIP"] == chip]["ORDER"])
+                orders = np.unique(np.concatenate([
+                    mapping_sky[mapping_sky["CHIP"] == chip]["ORDER"],
+                    mapping_star[mapping_star["CHIP"] == chip]["ORDER"],
+                ]))
                 xs, ys, zs, os = [], [], [], []
                 for order in tqdm(orders, leave=False, desc="Order", file=orig_stdout, dynamic_ncols=True):
-                    if assignment[(chip, order)] == self.STAR:
-                        mapping = mapping_star
-                        model = model_star
-                    elif assignment[(chip, order)] == self.SKY:
-                        mapping = mapping_sky
-                        model = model_sky
+                    source = assignment.get((chip, order), self.STAR)
+                    if source == self.STAR:
+                        candidates = [(mapping_star, model_star), (mapping_sky, model_sky)]
+                    elif source == self.SKY:
+                        candidates = [(mapping_sky, model_sky)]
                     else:
                         raise ValueError("Unexpected Chip/Order combination")
 
-                    idx = (mapping["CHIP"] == chip) & (mapping["ORDER"] == order)
-                    idx = mapping[idx]["MOLECFIT"][0]
+                    for mapping, model in candidates:
+                        rows = mapping[(mapping["CHIP"] == chip) & (mapping["ORDER"] == order)]
+                        if len(rows):
+                            break
+                    else:
+                        # order left out of the molecfit fit: keep the cr2res wavelengths
+                        continue
+                    idx = rows["MOLECFIT"][0]
                     column = self.get_table_column(order, 1, "WL")
 
                     mlambda = model[model["CHIP"] == idx]["MLAMBDA"] * 1000
