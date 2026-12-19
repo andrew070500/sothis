@@ -525,6 +525,18 @@ class cr2res_wave_molecfit_prepare(PyRecipe, CR2RES_RECIPE):
         # Convert the wavelength in micron for Molecfit
         wave *= 0.001
 
+        # For settings with a star/sky order table in cr2res_wave_molecfit_apply,
+        # fit only the orders listed there. Extra (partial) orders that a trace
+        # may find at the detector edges are left out, as in the original runs.
+        from cr2res_wave_molecfit_apply import cr2res_wave_molecfit_apply as _apply
+        table = _apply.ASSIGNMENT.get(str(header.get("ESO INS WLEN ID", "")))
+        if table:
+            listed = np.array([(int(c), int(o)) in table for c, o in zip(mapping["CHIP"], mapping["ORDER"])])
+            for chip, order in zip(mapping["CHIP"][~listed], mapping["ORDER"][~listed]):
+                Msg.warning(self.name, f"Chip {chip} order {order}: not in the order table of this setting, left out of the molecfit fit")
+            if listed.any():
+                wave, flux, err, mapping = wave[listed], flux[listed], err[listed], mapping[listed]
+
         # Leave out orders with (almost) no usable pixels: molecfit stops with
         # "Data not found" on a fit range that is entirely masked. Those orders
         # keep their cr2res wavelength solution in cr2res_wave_molecfit_apply.
