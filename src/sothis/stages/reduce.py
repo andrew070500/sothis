@@ -79,7 +79,7 @@ def _reduction_env(cfg: Config, dirs: ObservationDirs) -> dict[str, str]:
     env = {
         "MOLECFIT_BACKEND": cfg.reduce.molecfit_backend,
         "MF_WLC_MAX": str(cfg.reduce.mf_wlc_max),
-        "MF_GDAS_PROFILE": str(cfg.reduce.gdas_profile),
+        "MF_GDAS_PROFILE": str(getattr(cfg.reduce, "gdas_profile", "auto")),
         "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
     }
     if cfg.reduce.molecfit_plugins:
