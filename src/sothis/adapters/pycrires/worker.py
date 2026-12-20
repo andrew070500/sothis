@@ -469,6 +469,7 @@ def main(argv=None) -> int:
     steps = [(n, f) for n, f in steps if enabled(n, o)]
     names = [n for n, _ in steps]
     todo = [(n, f) for n, f in steps if not marker[n].exists()]
+    (state / "total").write_text(f"{len(names)}\n")  # read by `sothis status`
     if not todo:
         say("all steps already done (use --force STEP to redo one)")
         return 0

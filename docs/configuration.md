@@ -43,7 +43,7 @@ applied to each. `name` cannot be combined with a pattern.
 | `reducer` | `auto` | `auto` (per night from the setting: L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` (planned) |
 | `molecfit_backend` | `auto` | `auto`, `native-patched`, `container`, `native`, `homebrew-clean`; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
 | `mf_wlc_max` | `0.03` | bound on the molecfit wavelength coefficients, in half-chip widths |
-| `gdas_profile` | `auto` | molecfit `GDAS_PROFILE`: `auto` downloads the night's atmosphere profile (monthly average if offline); `none` always uses the monthly average. Use `none` on machines that cannot reach ESO's GDAS server: a half-finished download can make molecfit stop with "Data not found" |
+| `gdas_profile` | `auto` | molecfit `GDAS_PROFILE`: `auto` downloads the night's atmosphere profile (monthly average if offline); `none` asks for the monthly average. Keep `auto`: with the ESO molecfit 4.3 on Linux, `none` made the stellar fit fail (error 15) on nights that pass with `auto`, and `auto` already falls back to the monthly average when the download fails |
 | `molecfit_plugins` | found under Homebrew | esorex molecfit plugin folder |
 | `clean` | `false` | same as `sothis reduce --clean` |
 

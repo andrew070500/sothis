@@ -124,6 +124,10 @@ def cmd_status(args) -> int:
         script = dirs.extr / "reduce_cals.sh"
         total = sum(1 for ln in script.read_text().splitlines() if ln.startswith("    finish_stage ")) \
             if script.exists() else 0
+        pstate = dirs.extr / ".pycrires_state"
+        if pstate.is_dir():  # pycrires nights: worker steps instead of reduce_cals.sh stages
+            done = len(list(pstate.glob("*.done")))
+            total = int((pstate / "total").read_text()) if (pstate / "total").exists() else 0
         stages = f"{done}/{total}" if total else str(done)
         rows = "yes" if dirs.all_rows.exists() else "-"
         print(f"{dirs.name:24} {stages:>9} {len(dirs.frame_differences()):>5} {len(dirs.spectra()):>8} {rows:>9}")

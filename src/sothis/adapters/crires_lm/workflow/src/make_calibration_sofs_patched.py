@@ -856,6 +856,7 @@ def _write_shell(
     copy_keywords_script = (
         python_cmd_dir / "cr2res_util_copy_keywords.py"
     )
+    check_molecfit_script = python_cmd_dir / "cr2res_check_molecfit.py"
     show_molecfit_script = (
         python_cmd_dir / "cr2res_show_molecfit.py"
     )
@@ -1687,6 +1688,10 @@ def _write_shell(
                     f"{q(files.molecfit.generic_result.best_model)} "
                     f"{q(files.molecfit.sky_result.best_model)}"
                 ),
+                (
+                    f"{python} {q(check_molecfit_script)} "
+                    f"{q(files.molecfit.sky_result.best_model)}"
+                ),
             ],
             outputs=[
                 files.molecfit.sky_result.mapping,
@@ -1722,6 +1727,10 @@ def _write_shell(
                 (
                     f"mv "
                     f"{q(files.molecfit.generic_result.best_model)} "
+                    f"{q(files.molecfit.star_result.best_model)}"
+                ),
+                (
+                    f"{python} {q(check_molecfit_script)} "
                     f"{q(files.molecfit.star_result.best_model)}"
                 ),
                 (

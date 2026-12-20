@@ -139,6 +139,22 @@ class Progress:
             self.done += 1
             self.ran += 1
             return f"{line.split(':', 1)[1].strip()}{self._count()}{self._eta()}"
+        m = re.match(r"\[pycrires [\d:]+\] (\d+) of (\d+) steps done", line)
+        if m:
+            self.done, self.total, self.ran = int(m.group(1)), int(m.group(2)), 0
+            self.stages = []
+            return None
+        m = re.match(r"\[pycrires [\d:]+\] step \d+/\d+: ", line)
+        if m:
+            self.t_stage = time.monotonic()
+            if self.t_work is None:
+                self.t_work = self.t_stage
+            return None
+        m = re.match(r"\[pycrires [\d:]+\] done (\S+) in", line)
+        if m:
+            self.done += 1
+            self.ran += 1
+            return f"pycrires {m.group(1)}{self._count()}{self._eta()}"
         if line.startswith("[FRAMES]"):
             self.total, self.done, self.ran = int(line.split()[1]), 0, 0
             self.t_work = time.monotonic()

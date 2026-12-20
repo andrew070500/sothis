@@ -50,6 +50,7 @@ if __name__ == "__main__":
         diffs_std = []
         diffs_values = []
         diffs_x = []
+        plotted = []
 
         for order in tqdm(orders):
             mf_idx_star = (mapping_star["CHIP"] == chip) & (mapping_star["ORDER"] == order)
@@ -95,6 +96,7 @@ if __name__ == "__main__":
 
             mf_diff = np.abs(mf_wave_sky - mf_wave_star)
             max_diff = np.nanmax(mf_diff[mask_sky & mask_star])
+            plotted += [order]
             diffs += [np.nanmean(mf_diff[mask_sky & mask_star])]
             diffs_std += [np.nanstd(mf_diff[mask_sky & mask_star])]
             diffs_values += [mf_diff[mask_sky & mask_star]]
@@ -118,7 +120,7 @@ if __name__ == "__main__":
             pass
 
         plt.clf()
-        plt.errorbar(orders, diffs, diffs_std, fmt="+")
+        plt.errorbar(plotted, diffs, diffs_std, fmt="+")
         for x, v in zip(diffs_x, diffs_values):
             plt.plot(x, v)
         plt.ylim(0, 0.1)

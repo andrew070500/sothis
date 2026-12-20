@@ -122,13 +122,24 @@ patched telluriccorr; leaving it unset gives ESO's unbounded behaviour.
 
 ## 4. pycrires reducer (CRIRES+ K/H/J)
 
-pycrires (<https://github.com/tomasstolker/pycrires>) usually lives in its own
-environment. Point SOTHIS at that interpreter:
+pycrires (<https://github.com/tomasstolker/pycrires>) can live in the same
+environment as SOTHIS:
+
+```bash
+pip install -e ".[pycrires]"
+```
+
+Leave `pycrires: python:` out of the config and SOTHIS uses its own Python.
+Only if pycrires lives in another environment, point SOTHIS at it:
 
 ```yaml
 pycrires:
   python: ~/venvs/pycrires/bin/python   # or a conda env's bin/python
 ```
+
+The pycrires reduction is resumable: each finished step leaves a marker in
+`<night>/extr/.pycrires_state/`, a re-run continues at the first unfinished
+step, and `sothis status` shows the steps as done/total.
 
 ## 5. Paths
 

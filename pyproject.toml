@@ -63,6 +63,11 @@ pyesorex = [
     "pyesorex",
 ]
 
+# CRIRES+ K/H/J reduction with pycrires, in the same environment as SOTHIS
+pycrires = [
+    "pycrires",
+]
+
 # PSF subtraction (sothis extract) and whereistheplanet
 extract = [
     "pandas",
