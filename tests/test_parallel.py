@@ -220,3 +220,21 @@ def test_progress_pycrires_steps(tmp_path):
     assert p.feed("[pycrires 10:00:01] step 4/27: trace") is None
     msg = p.feed("[pycrires 10:00:09] done trace in 8 s")
     assert msg.startswith("pycrires trace (4/27)")
+
+
+def test_common_trace_orders(tmp_path):
+    import numpy as np
+    from astropy.io import fits
+    from sothis.adapters.pycrires.worker import common_trace_orders
+    hdus = [fits.PrimaryHDU()]
+    for orders in ([2, 3, 4, 8], [2, 3, 4], [2, 3, 4]):
+        col = fits.Column(name="Order", format="J", array=np.array(orders))
+        hdus.append(fits.BinTableHDU.from_columns([col]))
+    f = tmp_path / "cr2res_obs_nodding_trace_wave_A_000.fits"
+    fits.HDUList(hdus).writeto(f)
+    msgs = common_trace_orders(tmp_path)
+    assert len(msgs) == 1
+    with fits.open(f) as h:
+        assert [list(h[d].data["Order"]) for d in (1, 2, 3)] == [[2, 3, 4]] * 3
+    assert (tmp_path / "cr2res_obs_nodding_trace_wave_A_000.orig.fits").exists()
+    assert common_trace_orders(tmp_path) == []

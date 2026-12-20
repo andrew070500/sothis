@@ -122,6 +122,42 @@ def _wavecal(p, o):
                                  collapse_spatially=True, collapse_exposures=True, accuracy=a)
 
 
+def common_trace_orders(folder: Path) -> list[str]:
+    """Keep only the orders found on all three detectors in the obs_nodding trace tables.
+
+    pycrires 0.5.1 custom_extract_2d takes the number of orders from
+    detector 1 and assumes every detector has as many; a partial edge order
+    traced on one detector only (e.g. order 8 on detector 1) makes it fail
+    with an IndexError. The original table is kept as ``*.orig.fits``.
+    Returns messages about what was removed.
+    """
+    from astropy.io import fits
+
+    messages = []
+    for f in sorted(folder.glob("cr2res_obs_nodding_trace_wave_*.fits")):
+        if f.name.endswith(".orig.fits"):
+            continue
+        with fits.open(f) as hdu:
+            orders = [set(int(x) for x in hdu[d].data["Order"]) for d in (1, 2, 3)]
+            common = set.intersection(*orders)
+            if all(o == common for o in orders):
+                continue
+            backup = f.with_name(f.name[:-5] + ".orig.fits")
+            if not backup.exists():
+                hdu.writeto(backup)
+            for d in (1, 2, 3):
+                data = hdu[d].data
+                keep = np.isin(data["Order"], sorted(common))
+                hdu[d].data = data[keep]
+                dropped = sorted(orders[d - 1] - common)
+                if dropped:
+                    messages.append(f"{f.name}: detector {d} order(s) {dropped} not on all detectors, left out")
+            hdu.writeto(f, overwrite=True)
+    for m in messages:
+        say(f"WARNING {m}")
+    return messages
+
+
 def build_steps(o, ctx):
     """All resumable steps of the night, as (name, function of the Pipeline) pairs."""
     nod = o["nod"]
@@ -130,7 +166,8 @@ def build_steps(o, ctx):
         ("obs_nodding", lambda p: _nodding(p, o)),
         ("run_skycalc", lambda p: p.run_skycalc(pwv=float(o["pwv"]))),
         ("plot_spectra", lambda p: p.plot_spectra(nod_ab=nod, telluric=True, corrected=False, file_id=0)),
-        ("custom_extract_2d", lambda p: p.custom_extract_2d(nod_ab=nod, max_separation=float(o["max_separation"]))),
+        ("custom_extract_2d", lambda p: (common_trace_orders(Path("product") / "obs_nodding"),
+                                         p.custom_extract_2d(nod_ab=nod, max_separation=float(o["max_separation"])))),
         ("fit_gaussian", lambda p: p.fit_gaussian(nod_ab=nod, extraction_input="custom_extract_2d")),
         ("correct_wavelengths_2d", lambda p: _wavecal(p, o)),
         ("star_spectrum", lambda p: write_star(ctx)),
