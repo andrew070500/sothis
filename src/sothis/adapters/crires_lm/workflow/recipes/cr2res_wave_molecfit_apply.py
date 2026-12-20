@@ -428,6 +428,9 @@ class cr2res_wave_molecfit_apply(PyRecipe, CR2RES_RECIPE):
                         continue
                     idx = rows["MOLECFIT"][0]
                     column = self.get_table_column(order, 1, "WL")
+                    if column not in data.names:
+                        Msg.warning(self.name, f"Chip {chip} order {order}: not in this spectrum ({column} missing); skipped")
+                        continue
 
                     mlambda = model[model["CHIP"] == idx]["MLAMBDA"] * 1000
                     if(mlambda.size == 0) or np.all(mlambda == 0):
