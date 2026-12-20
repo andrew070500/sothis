@@ -211,3 +211,12 @@ def test_stage_raw_skips_other_settings(tmp_path):
     os.symlink(src / "y.fits", raw / "old_y.fits")  # from an earlier run
     stage_raw(src, raw, "K2192")
     assert sorted(p.name for p in raw.iterdir()) == ["dark.fits", "k.fits"]
+
+
+def test_progress_pycrires_steps(tmp_path):
+    from sothis.parallel import Progress
+    p = Progress("n", tmp_path)
+    assert p.feed("[pycrires 10:00:00] 3 of 27 steps done; next: trace") is None
+    assert p.feed("[pycrires 10:00:01] step 4/27: trace") is None
+    msg = p.feed("[pycrires 10:00:09] done trace in 8 s")
+    assert msg.startswith("pycrires trace (4/27)")
