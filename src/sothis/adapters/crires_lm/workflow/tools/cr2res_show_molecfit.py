@@ -90,6 +90,7 @@ if __name__ == "__main__":
 
             if not np.any(mask_sky & mask_star):
                 print(f"\n Skipping CHIP {chip} ORDER {order}: no overlap between sky and star data \n")
+                plotted.append(order)
                 diffs.append(np.nan)
                 diffs_std.append(np.nan)
                 continue
