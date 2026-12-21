@@ -96,6 +96,8 @@ class ModelSpec:
     # planet the template is for ("bet Pic c" or just "c"); None: a file's
     # "_planet-<x>" name tag decides, a built model is made for every planet
     planet: str | None = None
+    # create_model_prt options for this entry only, over analyse.model_options
+    options: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -149,8 +151,14 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
     for i, item in enumerate(data.get("models") or []):
         if isinstance(item, str):
             item = {"file": item}
-        if not isinstance(item, dict) or set(item) - {"file", "species", "vmr", "planet"}:
-            raise ConfigError(f"analyse.models[{i}]: give 'file:', or 'species:' and 'vmr:' (optional 'planet:')")
+        if not isinstance(item, dict) or set(item) - {"file", "species", "vmr", "planet", "options"}:
+            raise ConfigError(f"analyse.models[{i}]: give 'file:', or 'species:' and 'vmr:' (optional 'planet:', 'options:')")
+        entry_options = dict(item.get("options") or {})
+        bad = set(entry_options) - set(MODEL_OPTIONS)
+        if bad:
+            raise ConfigError(f"analyse.models[{i}].options: unknown keys {sorted(bad)}; allowed: {list(MODEL_OPTIONS)}")
+        if "star_file" in entry_options:
+            entry_options["star_file"] = _path(entry_options["star_file"], base)
         planet = str(item["planet"]) if item.get("planet") else None
         if item.get("file"):
             models.append(ModelSpec(file=_path(item["file"], base), planet=planet))
@@ -161,7 +169,8 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         vmr = [vmr] if isinstance(vmr, (str, int, float)) else vmr
         if not species or not vmr or len(species) != len(vmr):
             raise ConfigError(f"analyse.models[{i}]: 'species' and 'vmr' must be lists of equal length")
-        models.append(ModelSpec(species=[str(s) for s in species], vmr=[str(v) for v in vmr], planet=planet))
+        models.append(ModelSpec(species=[str(s) for s in species], vmr=[str(v) for v in vmr], planet=planet,
+                                options=entry_options))
 
     if "reference_model" in old:
         if not models:

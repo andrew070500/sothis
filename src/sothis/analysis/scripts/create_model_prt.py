@@ -208,6 +208,11 @@ assert LOG_G >=0, f"Log(g) must be positive, got {cstr(LOG_G):r}"
 # (Nowak et al.), radius 1.2 R_Jup. Pass them with --T_int/--log_g/--radius.
 if RADIUS == 0: # not provided, derive from NASA exoplanet archive
     RADIUS = planet_data.radius / prt_const.r_jup # [cgs] to [R_Jup]
+    if not np.isfinite(RADIUS) or RADIUS <= 0:
+        raise SystemExit(
+            f"The NASA Exoplanet Archive has no radius for {PLANET}: give one with --radius "
+            "(sothis: 'options: {radius: ...}' on the model entry, e.g. 1.2 for bet Pic c)."
+        )
 
 
     radius_as_str = f"{RADIUS:.2e}"
@@ -447,7 +452,7 @@ spectrum['weight.mask'] = (spectrum['weight.smooth'] > INFO_TRESHOLD).astype(int
 if SHOW:
     fig, axs = plt.subplots(2,1, sharex=True, figsize=(15,8))
 
-    title = f"Model of {PLANET} with {', '.join(SPECIES)}" + "" if ROT <= 0 else "\n(rotationnaly broadend by [$v_{spin}$"+ f" = {ROT:.1f} km/s, $\epsilon$={EPSILON:.2f}])"
+    title = f"Model of {PLANET} with {', '.join(SPECIES)}" + "" if ROT <= 0 else "\n(rotationnaly broadend by [$v_{spin}$"+ f" = {ROT:.1f} km/s, $\\epsilon$={EPSILON:.2f}])"
     axs[0].plot(spectrum['wavelength'],spectrum['flux.no_baseline'],color='darkblue',label='Flux Model',alpha=0.5)
     axs[0].set_ylabel("Flux (cgs cm$^{-1}$)")
 

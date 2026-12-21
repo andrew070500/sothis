@@ -352,7 +352,8 @@ class Analysis:
         vmrs = "-".join(f"{float(v):.2e}" for v in spec.vmr)
         pattern = (f"prt-flux_wl-*_species-{'-'.join(spec.species)}_vmr-{vmrs}_*"
                    f"_planet-{planet.replace(' ', '')}.csv")
-        wl = self.a.model_options.get("wl_range")
+        merged_opts = {**self.a.model_options, **spec.options}
+        wl = merged_opts.get("wl_range")
         if wl:
             pattern = pattern.replace("wl-*", f"wl-{float(wl[0]):.0f}nm-{float(wl[1]):.0f}nm", 1)
         found = sorted(self.models_dir.glob(pattern), key=lambda p: p.stat().st_mtime)
@@ -361,7 +362,7 @@ class Analysis:
         if not build:
             raise StepFailed(f"No model matching {pattern} in {self.models_dir}; run the model step.")
         self.models_dir.mkdir(parents=True, exist_ok=True)
-        opts = dict(self.a.model_options)
+        opts = dict(merged_opts)
         opts.setdefault("star_file", "none")  # explicit: no stellar spectrum, no contrast column
         start = time.time() - 1
         self._script(
@@ -399,7 +400,12 @@ class Analysis:
             if "_anti_" in name:
                 continue  # read by the CCF as the partner of the planet file
             planet = self.planet_for(name)
-            models = self._models(planet, False, build=True)  # missing models are built here
+            try:
+                models = self._models(planet, False, build=True)  # missing models are built here
+            except StepFailed as exc:  # e.g. a model that can't be built: the other planets still run
+                self.failures.append(str(exc))
+                log.error("%s", exc)
+                continue
             if not models:
                 self.failures.append(f"ccf {name}: no model for {planet}")
                 log.error("ccf %s: no model for %s; add one tagged _planet-<x> or with "

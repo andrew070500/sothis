@@ -75,3 +75,15 @@ there; the `sothis` command uses the first-frame date and is not affected.
   may keep only the last association. Check multi-XML downloads.
 - The reduction copies the raw frames into `<night>/raw`; for very large
   nights links would save space.
+
+## L/M planet side (fixed 2026-12-21)
+
+Before this fix, L/M extractions (PSF_subtraction_all_rows.py) wrote the
+spectrum from the wrong side of the star as the planet (planet and `_anti_`
+swapped, all-rows `rho_px` sign flipped relative to the pycrires K nights).
+Nights extracted earlier are fixed in place, once, without a new PSF
+subtraction:
+
+    python -m sothis.extraction.planet_side <project folder> --dry-run
+    python -m sothis.extraction.planet_side <project folder>
+    sothis analyse <config>.yaml --steps collect preprocess merge ccf plot --force

@@ -182,6 +182,12 @@ def get_count_name(aorb,fnr):
     return i2name
 
 
+# Written next to the outputs: files without it (older extractions) have planet and
+# anti swapped (all rows: .planet_side_all_rows, rho_px sign flipped); sothis.extraction.planet_side fixes them.
+PLANET_SIDE = "minus_sep"
+PLANET_SIDE_MARKER = "../.planet_side"
+
+
 def get_slit_rows():
     """All the rows of the extraction slit, as signed offsets (px) from the trace centre (= where the star is).
 
@@ -820,16 +826,23 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
             ws_rows[float(pl_sep_px[i_pl])] = (ws_spec, ws_err) # wok is computed below, once all the rows are known (it needs the mirror row)
             continue
 
-        wok = compute_wok(ws_anti)
+        # PLANET SIDE: the planet sits at rho = psfcenter - sep, i.e. in the window
+        # this code calls "anti" (MARK A). The old analysis compensated by reading the
+        # _anti_ file as the planet; SOTHIS reads the plain file as the planet, so the
+        # two spectra are written the other way round here (same side as pycrires).
+        planet_spec, planet_err = ws_anti, ws_e_anti
+        mirror_spec, mirror_err = ws_spec, ws_err
+        wok = compute_wok(mirror_spec) # from the noise (mirror) spectrum
 
-        wl_spec_err_wok = np.column_stack((ref_wl,ws_spec,ws_err,wok))
+        wl_spec_err_wok = np.column_stack((ref_wl,planet_spec,planet_err,wok))
         df = pd.DataFrame(wl_spec_err_wok)
         df.to_csv(f'../postavg_planet_spectrum_bgsub_nomodel_{i_pl}.dat',index=False,header=False,sep=' ')
 
         # The anti-spectrum (mirror position, same separation on the other side of the star) is the noise reference.
-        wl_spec_err_anti = np.column_stack((ref_wl,ws_anti,ws_e_anti,wok))
+        wl_spec_err_anti = np.column_stack((ref_wl,mirror_spec,mirror_err,wok))
         df2 = pd.DataFrame(wl_spec_err_anti)
         df2.to_csv(f'../postavg_planet_spectrum_bgsub_anti_nomodel_{i_pl}.dat',index=False,header=False,sep=' ')
+        with open(PLANET_SIDE_MARKER, 'w') as fh: fh.write(PLANET_SIDE + '\n')
 
     if all_rows:
         # ONE file with every row: wave, flux, error, wok, rho_px (signed offset from the star, in pixels).
@@ -844,8 +857,11 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
             else:
                 wok = np.zeros(ntot, dtype=bool)
             empty = ws_err > 1e5 # (NaN compares False: the NaN of the edges stay NaN)
-            rows_blocks.append(np.column_stack((ref_wl, np.where(empty, np.nan, ws_spec), np.where(empty, np.nan, ws_err), wok, np.full(ntot, s))))
+            # rho_px is saved as -s: the planet side is rho = psfcenter - sep (see PLANET SIDE), so a planet
+            # lands at rho_px = +separation, as in the pycrires all-rows files
+            rows_blocks.append(np.column_stack((ref_wl, np.where(empty, np.nan, ws_spec), np.where(empty, np.nan, ws_err), wok, np.full(ntot, -s))))
         out_path = '../postavg_spectra_all_rows_bgsub_nomodel.dat'
         pd.DataFrame(np.vstack(rows_blocks)).to_csv(out_path, index=False, header=False, sep=' ', na_rep='nan')
+        with open(PLANET_SIDE_MARKER + "_all_rows", 'w') as fh: fh.write(PLANET_SIDE + '\n')
         print(f"Saved {len(rows_blocks)} rows (of {pl_sep_px.size} in the grid) x {ntot} wavelengths to {out_path}")
 
