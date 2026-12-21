@@ -565,3 +565,13 @@ def test_rotational_broadening_matches_analytic_kernel():
     assert np.trapezoid(1 - b, w) == pytest.approx(ew, rel=1e-3)
     assert (1 - b).max() == pytest.approx(ew * peak, rel=0.03)
     assert np.array_equal(rotational_broadening(w, f, vsini=0), f)
+
+
+def test_models_follow_their_planet_tag(tmp_path):
+    assert analyse.model_planet(Path("prt-flux_species-H2O_vmr-1e-4_planet-b.csv")) == "b"
+    assert analyse.model_planet(Path("prt-flux_species-H2O_vmr-1e-4_planet-betPicc.csv")) == "betPicc"
+    assert analyse.model_planet(Path("my_model.csv")) is None
+    assert analyse.planet_matches("b", "bet Pic b")
+    assert analyse.planet_matches("betPicb", "bet Pic b")
+    assert not analyse.planet_matches("b", "bet Pic c")
+    assert analyse.planet_matches(None, "bet Pic c")

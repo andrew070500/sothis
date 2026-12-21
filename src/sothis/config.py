@@ -93,6 +93,9 @@ class ModelSpec:
     file: Path | None = None
     species: list[str] | None = None
     vmr: list[str] | None = None
+    # planet the template is for ("bet Pic c" or just "c"); None: a file's
+    # "_planet-<x>" name tag decides, a built model is made for every planet
+    planet: str | None = None
 
 
 @dataclass
@@ -146,10 +149,11 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
     for i, item in enumerate(data.get("models") or []):
         if isinstance(item, str):
             item = {"file": item}
-        if not isinstance(item, dict) or set(item) - {"file", "species", "vmr"}:
-            raise ConfigError(f"analyse.models[{i}]: give 'file:', or 'species:' and 'vmr:'")
+        if not isinstance(item, dict) or set(item) - {"file", "species", "vmr", "planet"}:
+            raise ConfigError(f"analyse.models[{i}]: give 'file:', or 'species:' and 'vmr:' (optional 'planet:')")
+        planet = str(item["planet"]) if item.get("planet") else None
         if item.get("file"):
-            models.append(ModelSpec(file=_path(item["file"], base)))
+            models.append(ModelSpec(file=_path(item["file"], base), planet=planet))
             continue
         species = item.get("species")
         vmr = item.get("vmr")
@@ -157,7 +161,7 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         vmr = [vmr] if isinstance(vmr, (str, int, float)) else vmr
         if not species or not vmr or len(species) != len(vmr):
             raise ConfigError(f"analyse.models[{i}]: 'species' and 'vmr' must be lists of equal length")
-        models.append(ModelSpec(species=[str(s) for s in species], vmr=[str(v) for v in vmr]))
+        models.append(ModelSpec(species=[str(s) for s in species], vmr=[str(v) for v in vmr], planet=planet))
 
     if "reference_model" in old:
         if not models:

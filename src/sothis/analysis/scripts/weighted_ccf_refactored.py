@@ -41,15 +41,16 @@ def compute_errors(spectra, chunk_labels):
     """Collect the per-pixel error of every chunk.
 
     Returns ``{chunk_label: {'error': Series, 'wavelength': Series}}``. K-band
-    chunks (except 2024-10-21_K2166) use the ``.additional_error`` column,
-    everything else the ``.error`` column of the merged spectra table.
+    chunks (except 2024-10-21_K2166) use the ``.additional_error`` column
+    where it exists (planet files), everything else the ``.error`` column.
     """
     errors = {}
 
     with Task("Computing the error..."):
         for chunk_label in FancyIter(chunk_labels):
 
-            if('K' in chunk_label and '2024-10-21_K2166' not in chunk_label):
+            if('K' in chunk_label and '2024-10-21_K2166' not in chunk_label
+               and f'{chunk_label}.additional_error' in spectra.columns): # pycrires all-rows files have no additional error
                 error = spectra[f'{chunk_label}.additional_error']
                 wavelength = spectra[f'{chunk_label}.wavelength']
             else:
@@ -376,6 +377,7 @@ def run_weighted_ccf(
         # if we have several spectral settings we compute the SNR of each one of them
         if(len(spectral_settings)>1):
             Message(f"{cstr(len(spectral_settings)):g} observation blocks, computing their SNR...", "#")
+            setting_diagnostics = {}  # setting -> (planet S/N, anti S/N), printed for checks
             for spectral_setting in FancyIter(spectral_settings):
                 ccf = np.zeros_like(velocities)
                 keys = [key for key in w_dict if spectral_setting in key]
@@ -422,6 +424,8 @@ def run_weighted_ccf(
                             noise_est = np.zeros_like(velocities)
                         anti_ccf_clean = anti_ccf - noise_est
                         snr = ccf_clean[peak_in].max()/anti_ccf_clean[~peak_out].std()
+                        setting_diagnostics[spectral_setting] = (
+                            snr, anti_ccf_clean[peak_in].max() / anti_ccf_clean[~peak_out].std())
                     else: snr = ccf_clean[peak_in].max() / ccf_clean[~peak_out].std()
                 # exotic molecules
                 else:
@@ -470,6 +474,12 @@ def run_weighted_ccf(
             ])
             snr_keys = [key for key in w_dict.keys() if 'snr' in key]
             for l, e in zip(snr_keys, snr): print(f"{l}: {e}")
+            if setting_diagnostics:
+                # each setting on its own: a real planet signal shows in the planet column only
+                print("per setting S/N (planet / anti, before weighting):")
+                for setting in sorted(setting_diagnostics):
+                    p_snr, a_snr = setting_diagnostics[setting]
+                    print(f"  {setting}: {p_snr:6.2f} / {a_snr:6.2f}")
             # quitting if the SNR sum is equal to 0
             if(snr.sum()==0):
                 raise RuntimeError("Every observation produced SNR <= 0.")

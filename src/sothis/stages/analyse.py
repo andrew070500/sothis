@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -111,6 +112,20 @@ def model_tag(model: Path) -> str:
     return f"{species.removeprefix('species-')}_{vmr.removeprefix('vmr-')}"
 
 
+def model_planet(model: Path) -> str | None:
+    """The planet tag of a model name (``..._planet-betPicb.csv`` -> ``betPicb``), or None."""
+    m = re.search(r"_planet-([^_]+)$", Path(model).stem)
+    return m.group(1) if m else None
+
+
+def planet_matches(tag: str | None, planet: str) -> bool:
+    """True if model planet ``tag`` ("bet Pic b", "betPicb" or just "b") names ``planet``; no tag matches all."""
+    if not tag:
+        return True
+    t, p = tag.replace(" ", "").lower(), planet.replace(" ", "").lower()
+    return t == p or (len(t) <= 2 and p.endswith(t))
+
+
 class Analysis:
     """The analysis stage of one config. Each public method is one step and takes
     ``force`` (redo even if the output exists); :func:`run_stage` calls them in
@@ -138,6 +153,7 @@ class Analysis:
         self.stars = cfg.project / "stars"
         self.models_dir = cfg.project / "models"
         self.logfile = self.layout.logs / "analyse.log"
+        self.failures: list[str] = []  # step parts that failed without stopping the rest
         self.env = {
             "SOTHIS_PLOTS": str(self.plots),
             "SOTHIS_RESULTS": str(self.results),
@@ -302,20 +318,37 @@ class Analysis:
             except (OSError, ValueError, KeyError) as exc:
                 raise StepFailed(f"merge {name}: {exc}") from exc
 
-    def _models(self, force: bool, build: bool) -> list[Path]:
-        """Paths of all models in ``analyse.models``; builds missing ones if ``build``."""
+    def _need_models(self) -> None:
         if not self.a.models:
             raise StepFailed(
                 "No CCF template: set 'analyse: models:' to a model csv, or to "
                 "'- species: [H2O]  vmr: [1e-4]' to build one with petitRADTRANS."
             )
-        return [self._model(spec, force, build) for spec in self.a.models]
 
-    def _model(self, spec: ModelSpec, force: bool, build: bool) -> Path:
-        """Return the model file for ``spec``: the given file, the newest matching one in ``models/``, or a new one from ``create_model_prt``."""
+    def planets(self) -> list[str]:
+        """NASA Exoplanet Archive names of every extracted planet, in file order."""
+        n = len(self.a.planet_names or self.cfg.planets)
+        return [self.cfg.planet_name(i) for i in range(n)]
+
+    def _models(self, planet: str, force: bool, build: bool) -> list[Path]:
+        """Models in ``analyse.models`` for ``planet``; builds missing ones if ``build``.
+
+        A model file is used for the planet its ``planet:`` key or its
+        ``_planet-<x>`` name tag names (untagged files: every planet); a
+        species/VMR entry is built for each planet with that planet's parameters.
+        """
+        self._need_models()
+        out = []
+        for spec in self.a.models:
+            tag = spec.planet or (model_planet(spec.file) if spec.file is not None else None)
+            if planet_matches(tag, planet):
+                out.append(self._model(spec, planet, force, build))
+        return out
+
+    def _model(self, spec: ModelSpec, planet: str, force: bool, build: bool) -> Path:
+        """Return the model file for ``spec`` and ``planet``: the given file, the newest matching one in ``models/``, or a new one from ``create_model_prt``."""
         if spec.file is not None:
             return require(spec.file, "Check 'analyse: models:'.")
-        planet = self.cfg.planet_name(0)
         vmrs = "-".join(f"{float(v):.2e}" for v in spec.vmr)
         pattern = (f"prt-flux_wl-*_species-{'-'.join(spec.species)}_vmr-{vmrs}_*"
                    f"_planet-{planet.replace(' ', '')}.csv")
@@ -344,25 +377,42 @@ class Analysis:
 
     def model(self, force: bool) -> None:
         """Build (or find) every model listed in ``analyse.models``."""
-        for m in self._models(force, build=True):
-            log.info("model: %s", m)
+        for planet in self.planets():
+            models = self._models(planet, force, build=True)
+            if not models:
+                log.warning("model: no model for %s in 'analyse: models:'", planet)
+            for m in models:
+                log.info("model %s: %s", planet, m)
+                if model_planet(m) is None and len(self.planets()) > 1:
+                    log.warning("model %s has no _planet-<x> tag: used for every planet "
+                                "(add 'planet:' to its entry to restrict it)", m.name)
 
     def ccf(self, force: bool) -> None:
         """Cross-correlate each merged spectrum with each model: planets via ``weighted_ccf_refactored`` -> ``results/<spectrum>_<species>_<vmr>.ccf``; all rows via :meth:`_ccf_map`."""
-        models = self._models(False, build=False)
+        self._need_models()
         names = self._common_names()
         co = dict(self.a.ccf_options)
         map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
         results = self.results
-        for model in models:
-            tag = model_tag(model)
-            for name in names:
+        for name in names:
+            if "_anti_" in name:
+                continue  # read by the CCF as the partner of the planet file
+            planet = self.planet_for(name)
+            models = self._models(planet, False, build=False)
+            if not models:
+                self.failures.append(f"ccf {name}: no model for {planet}")
+                log.error("ccf %s: no model for %s; add one tagged _planet-<x> or with "
+                          "'planet:' to 'analyse: models:'", name, planet)
+            for model in models:
+                tag = model_tag(model)
                 if name == ALL_ROWS:
-                    self._ccf_map(name, model, tag, force)
+                    try:
+                        self._ccf_map(name, model, tag, force)
+                    except StepFailed as exc:  # keep going: planet CCFs and plots still run
+                        self.failures.append(str(exc))
+                        log.error("%s", exc)
                     continue
-                if "_anti_" in name:
-                    continue  # read by the CCF as the partner of the planet file
                 dest = results / f"{Path(name).stem}_{tag}.ccf"
                 if not force and not _outdated(dest, self.merged(name, ".csv"),
                                                self.merged(anti_name(name), ".csv"), model):
@@ -370,11 +420,16 @@ class Analysis:
                 self._exotic_reference(model)
                 merged = require(self.merged(name, ".csv"), "Run the merge step first.")
                 require(self.merged(anti_name(name), ".csv"), "Run the merge step first.")
-                self._script(
-                    "weighted_ccf_refactored", fancy("f", merged), fancy("model", model),
-                    fancy("planet", self.planet_for(name)), *common,
-                    what=f"ccf {name} x {tag}",
-                )
+                try:
+                    self._script(
+                        "weighted_ccf_refactored", fancy("f", merged), fancy("model", model),
+                        fancy("planet", planet), *common,
+                        what=f"ccf {name} x {tag}",
+                    )
+                except StepFailed as exc:  # keep going with the other spectra/models and the plots
+                    self.failures.append(str(exc))
+                    log.error("%s", exc)
+                    continue
                 shutil.copy2(merged.with_suffix(".ccf"), dest)
                 log.info("ccf: %s", dest)
 
@@ -487,3 +542,6 @@ def run_stage(cfg: Config, steps: list[str] | None = None, force: bool = False) 
         if step in steps:
             log.info("== analyse: %s", step)
             getattr(an, step)(force)
+    if an.failures:
+        raise StepFailed("analyse finished with errors (other results and plots were made):\n  "
+                         + "\n  ".join(an.failures))
