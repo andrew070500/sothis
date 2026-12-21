@@ -493,6 +493,20 @@ class Analysis:
         if (dest / "detection_map.png").exists():
             shutil.copy2(dest / "detection_map.png", self.plots / f"ccf_map_{ptag}_{tag}.png")
 
+    def _current_ccfs(self) -> set[str] | None:
+        """Names of the planet .ccf files the current models give (None if that can't be worked out)."""
+        try:
+            names = self._common_names()
+            out = set()
+            for name in names:
+                if "_anti_" in name or name == ALL_ROWS:
+                    continue
+                for model in self._models(self.planet_for(name), False, build=False):
+                    out.add(f"{Path(name).stem}_{model_tag(model)}.ccf")
+            return out
+        except StepFailed:
+            return None
+
     def _wip_name(self, planet: str) -> str | None:
         """whereistheplanet name (extract.planets) of ``planet``, for the expected position in the map."""
         names = self.cfg.extract.planets or []
@@ -525,7 +539,11 @@ class Analysis:
         """Plot every ``results/*.ccf`` (CCF and anti-CCF in S/N) to ``plots/<name>.png``."""
         from ..analysis.plot import plot_ccf
 
+        current = self._current_ccfs()
         for ccf in sorted(self.results.glob("*.ccf")):
+            if current is not None and ccf.name not in current:
+                log.info("plot: skipping %s (not from the current 'analyse: models:')", ccf.name)
+                continue
             png = self.plots / f"{ccf.stem}.png"
             if not force and not _outdated(png, ccf):
                 continue
