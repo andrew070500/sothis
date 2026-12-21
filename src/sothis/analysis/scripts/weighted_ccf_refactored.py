@@ -122,6 +122,13 @@ def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocitie
                  if(model.empty): print(f'[ WARNING ]: no model avaible for chunk window {chunk_windows[-1]}')
                  error = errors[chunk_label]['error']
                  error_wave = errors[chunk_label]['wavelength']
+                 if chunk.empty or model.empty or error_wave.dropna().empty:
+                     # nothing to cross-correlate (e.g. a slit row with no data in this chunk): discard the chunk
+                     print(f"[ WARNING ]: {chunk_label} discarded (no data or no model in this chunk)")
+                     w_dict[f"{chunk_label}.weight"] = 0
+                     w_dict[f"{chunk_label}.ccfs"] = np.full(len(velocities), np.nan)
+                     w_dict[f"{chunk_label}.noise"] = 1
+                     continue
                  error = np.interp(chunk[f'{chunk_label}.wavelength'], error_wave, error)
                  if((chunk[f'{chunk_label}.wavelength'].min()>4000) & (np.std(chunk[f"{chunk_label}.flux"])<1e-4)):
                      # CO2 absorption and ultra-noisy chunks (telluric-hit data): no CCF is computed,
