@@ -469,6 +469,52 @@ def make_spatial_axis(
     return y, "Extracted row", row_ids
 
 
+def input_dates(input_path: Path) -> list[str]:
+    """Observation dates (<date> of each <date>_<setting> column label) in a merged table."""
+    if input_path.suffix.lower() in {".parquet", ".pq"}:
+        import pyarrow.parquet as pq
+        names = pq.read_schema(input_path).names
+    else:
+        names = list(pd.read_csv(input_path, nrows=0).columns)
+    return sorted({n.split("_")[0] for n in names if re.match(r"\d{4}-\d{2}-\d{2}_", n)})
+
+
+def expected_position(planet: str, dates: list[str], frame: str,
+                      wip_name: str | None = None) -> tuple[float | None, float | None]:
+    """(velocity [km/s], separation [arcsec]) where the planet should show up in the map.
+
+    Velocity: mean planet RV over the nights in the system frame, 0 in the planet
+    frame. Separation: mean whereistheplanet separation, on the + side (the
+    planet side of the all-rows files). None for what can't be computed.
+    """
+    v_exp = sep = None
+    if dates:
+        try:
+            if frame == "system":
+                from ._paths import velocity_class
+                Velocity = velocity_class()
+                v_exp = float(np.mean([Velocity.get(planet, d)["vrad_planet"] for d in dates]))
+            else:
+                v_exp = 0.0
+        except Exception as exc:  # noqa: BLE001 - lines are optional
+            print(f"Expected planet velocity not available ({exc})")
+        try:
+            extraction = Path(__file__).resolve().parents[1] / "extraction"
+            if str(extraction) not in sys.path:
+                sys.path.insert(0, str(extraction))
+            from whereistheplanet.whereistheplanet.whereistheplanet import predict_planet
+            from astropy.time import Time
+            name = wip_name or planet.replace(" ", "").lower().replace("betpic", "betapic")
+            np.random.seed(0)
+            with contextlib.redirect_stdout(open(os.devnull, "w")):
+                seps = [float(predict_planet(name, Time(d))[2][0]) for d in dates]
+            sep = float(np.mean(seps)) / 1000.0
+        except Exception as exc:  # noqa: BLE001
+            print(f"Expected planet separation not available ({exc})")
+    print(f"Expected position of {planet}: velocity {v_exp} km/s, separation {sep} arcsec")
+    return v_exp, sep
+
+
 def plot_detection_map(
     velocities: np.ndarray,
     row_ids: list[str],
@@ -479,8 +525,13 @@ def plot_detection_map(
     center_row: float | None,
     title: str,
     show: bool,
+    expected: tuple[float | None, float | None] | None = None,
 ) -> None:
-    """Plot velocity-dependent S/N across extracted rows."""
+    """Plot velocity-dependent S/N across extracted rows.
+
+    ``expected`` = (velocity [km/s], spatial offset [arcsec]) of the planet:
+    drawn as white dashed lines where known.
+    """
     y, y_label, categorical_labels = make_spatial_axis(
         row_ids, pixel_scale_arcsec, center_row
     )
@@ -511,6 +562,13 @@ def plot_detection_map(
     ax.set_ylabel(y_label)
     ax.set_title(title)
 
+    if expected is not None:
+        v_exp, y_exp = expected
+        if v_exp is not None and np.isfinite(v_exp):
+            ax.axvline(v_exp, color="white", ls="--", lw=1)
+        if y_exp is not None and np.isfinite(y_exp) and categorical_labels is None:
+            ax.axhline(y_exp, color="white", ls="--", lw=1)
+
     if categorical_labels is not None:
         # Avoid overcrowding the axis if there are many rows.
         step = max(1, len(sorted_row_ids) // 15)
@@ -532,6 +590,7 @@ def run_ccf_map(
     *,
     planet: str = "bet Pic b",
     frame: str = "planet",
+    wip_name: str | None = None,
     workers: int = 0,
     rv_min: float = 0.5,
     vel_linspace: tuple[int, int, int] = (-300, 300, 601),
@@ -714,6 +773,7 @@ def run_ccf_map(
         center_row=center_row_for_plot if scale_for_plot is not None else None,
         title=f"CCF detection map — {species_name}, VMR={vmr}, planet {planet}{frame_note}",
         show=show,
+        expected=expected_position(planet, input_dates(input_path), frame, wip_name),
     )
     print(f"Saved detection map plot: {plot_path}")
 

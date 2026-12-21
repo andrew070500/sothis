@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import json
 import os
 import re
 import shutil
@@ -363,7 +364,12 @@ class Analysis:
         wl = merged_opts.get("wl_range")
         if wl:
             pattern = pattern.replace("wl-*", f"wl-{float(wl[0]):.0f}nm-{float(wl[1]):.0f}nm", 1)
-        found = sorted(self.models_dir.glob(pattern), key=lambda p: p.stat().st_mtime)
+        # a model is reused only if it was built with the same options (sidecar <model>.options.json);
+        # changing e.g. radius or rot in the config builds a new one
+        wanted = json.dumps({k: str(v) for k, v in sorted({**merged_opts, "planet": planet}.items())})
+        found = sorted((p for p in self.models_dir.glob(pattern)
+                        if _sidecar(p).is_file() and _sidecar(p).read_text() == wanted),
+                       key=lambda p: p.stat().st_mtime)
         if found and not force:
             return found[-1]
         if not build:
@@ -381,7 +387,9 @@ class Analysis:
         new = [p for p in self.models_dir.glob(pattern) if p.stat().st_mtime >= start]
         if not new:
             raise StepFailed(f"create_model_prt.py finished but wrote no {pattern}")
-        return max(new, key=lambda p: p.stat().st_mtime)
+        built = max(new, key=lambda p: p.stat().st_mtime)
+        _sidecar(built).write_text(wanted)
+        return built
 
     def model(self, force: bool) -> None:
         """Build (or find) every model listed in ``analyse.models``."""
@@ -478,12 +486,20 @@ class Analysis:
         log.info("ccf map %s x %s (%s frame) -> %s", name, tag, frame, dest)
         try:
             with _tee(self.logfile):
-                run_ccf_map(merged, model, dest, planet=planet, frame=frame,
+                run_ccf_map(merged, model, dest, planet=planet, frame=frame, wip_name=self._wip_name(planet),
                             show=self.a.show, **kwargs)
         except (OSError, ValueError, RuntimeError) as exc:
             raise StepFailed(f"ccf map {tag}: {exc} (row logs in {dest / 'logs'})") from exc
         if (dest / "detection_map.png").exists():
             shutil.copy2(dest / "detection_map.png", self.plots / f"ccf_map_{ptag}_{tag}.png")
+
+    def _wip_name(self, planet: str) -> str | None:
+        """whereistheplanet name (extract.planets) of ``planet``, for the expected position in the map."""
+        names = self.cfg.extract.planets or []
+        try:
+            return names[self.planets().index(planet)]
+        except (ValueError, IndexError):
+            return None
 
     def _exotic_reference(self, model: Path) -> None:
         """weighted_ccf_refactored needs weights/w_dict_ref_H2O.csv for species other than H2O/CO."""
@@ -538,6 +554,11 @@ def _tee(logfile: Path):
     logfile.parent.mkdir(parents=True, exist_ok=True)
     with open(logfile, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(_Tee(sys.stdout, fh)):
         yield
+
+
+def _sidecar(model: Path) -> Path:
+    """File next to a built model that records the options it was built with."""
+    return model.with_name(model.name + ".options.json")
 
 
 def _skipped(night: str, skip: list[str]) -> bool:
