@@ -402,9 +402,9 @@ def test_analyse_runs_both_extractions(tmp_path, monkeypatch):
     assert len(cmap) == 1 and cmap[0]["f"].endswith("all_rows_bgsub_nomodel_preprocessed_allspectra.parquet")
     assert (cmap[0]["frame"], cmap[0]["workers"]) == ("system", 0)
     res = cfg.project / "results"
-    assert (cfg.project / "plots" / "ccf_map_H2O_1.00e-04.png").exists()
+    assert (cfg.project / "plots" / "ccf_map_betPicb_H2O_1.00e-04.png").exists()
     assert (res / "postavg_planet_spectrum_bgsub_nomodel_0_H2O_1.00e-04.ccf").exists()
-    assert (res / "ccf_map_H2O_1.00e-04" / "detection_map.npz").exists()
+    assert (res / "ccf_map_betPicb_H2O_1.00e-04" / "detection_map.npz").exists()
     assert [(a["f"], a["title"]) for s, a in calls if s == "plot"] == [
         (str(res / "postavg_planet_spectrum_bgsub_nomodel_0_H2O_1.00e-04.ccf"), "H2O")]
     # a second run finds everything done

@@ -148,7 +148,7 @@ and `postavg_planet_spectrum_bgsub_anti_nomodel_<i>.dat` (planet `i`), and
 | `preprocess` | splits each spectrum into chunks at wavelength gaps, crops chunk edges, sigma-clips outliers, drops spectra with too few points (and cuts the telluric lines, if asked) | `spectra/<night>/*_preprocessed.csv` |
 | `merge` | applies the velocity correction and merges all nights | `spectra/*_allspectra.parquet` (planets also `.csv`) |
 | `model` | builds petitRADTRANS templates for `models:` entries given as species + VMR | `models/prt-flux_*.csv` |
-| `ccf` | weighted cross-correlation of every spectrum with every model | `results/<spectrum>_<species>_<vmr>.ccf`; `results/ccf_map_<species>_<vmr>/` for all rows |
+| `ccf` | weighted cross-correlation of every spectrum with every model | `results/<spectrum>_<species>_<vmr>.ccf`; `results/ccf_map_<planet>_<species>_<vmr>/` for all rows |
 | `plot` | CCF plots and the all-rows detection map | `plots/` |
 
 **Velocity frames.** Planet spectra are shifted to the planet's rest frame
@@ -179,7 +179,7 @@ Built models are cached in `models/` and reused.
   spectra/*_allspectra.parquet merged over nights (planets: also .csv)
   stars/<night>/               stellar spectrum and telluric mask (cut_tellurics only)
   models/                      petitRADTRANS templates
-  results/                     .ccf files; ccf_map_<species>_<vmr>/ (all rows)
+  results/                     .ccf files; ccf_map_<planet>_<species>_<vmr>/ (all rows)
   plots/  logs/
 ```
 

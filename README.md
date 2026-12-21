@@ -63,7 +63,7 @@ download.
   spectra/*_allspectra.parquet merged over nights (planets: also .csv)
   stars/<night>/               stellar spectrum and telluric mask (cut_tellurics only)
   models/                      petitRADTRANS templates built by the model step
-  results/                     <spectrum>_<species>_<vmr>.ccf; ccf_map_<species>_<vmr>/ (all_rows)
+  results/                     <spectrum>_<species>_<vmr>.ccf; ccf_map_<planet>_<species>_<vmr>/ (all_rows)
   plots/  logs/
 ```
 

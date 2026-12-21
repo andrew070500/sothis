@@ -10,7 +10,7 @@ Every step works on both kinds of extraction (planet spectra and all rows):
                 the barycentric + systemic velocity (blind search)
     model       create_model_prt.py (petitRADTRANS), unless a model file is given
     ccf         planets:  weighted_ccf_refactored.py  -> results/<spectrum>_<species>_<vmr>.ccf
-                all_rows: sothis.analysis.ccf_map      -> results/ccf_map_<species>_<vmr>/
+                all_rows: sothis.analysis.ccf_map      -> results/ccf_map_<planet>_<species>_<vmr>/
     plot        sothis.analysis.plot on every planet CCF -> plots/<ccf name>.png
                 (all_rows: the detection map is drawn by ccf_map)
 
@@ -396,10 +396,16 @@ class Analysis:
         map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
         results = self.results
+        jobs = []  # (spectrum, planet)
         for name in names:
             if "_anti_" in name:
                 continue  # read by the CCF as the partner of the planet file
-            planet = self.planet_for(name)
+            if name == ALL_ROWS and self.frame_for(name) == "system":
+                # blind search: the merged rows don't depend on the planet, so one map per planet model
+                jobs += [(name, planet) for planet in self.planets()]
+            else:
+                jobs.append((name, self.planet_for(name)))
+        for name, planet in jobs:
             try:
                 models = self._models(planet, False, build=True)  # missing models are built here
             except StepFailed as exc:  # e.g. a model that can't be built: the other planets still run
@@ -414,7 +420,7 @@ class Analysis:
                 tag = model_tag(model)
                 if name == ALL_ROWS:
                     try:
-                        self._ccf_map(name, model, tag, force)
+                        self._ccf_map(name, model, tag, force, planet)
                     except StepFailed as exc:  # keep going: planet CCFs and plots still run
                         self.failures.append(str(exc))
                         log.error("%s", exc)
@@ -439,11 +445,13 @@ class Analysis:
                 shutil.copy2(merged.with_suffix(".ccf"), dest)
                 log.info("ccf: %s", dest)
 
-    def _ccf_map(self, name, model, tag, force) -> None:
-        """Run the all-rows CCF detection map for one model into ``results/ccf_map_<species>_<vmr>/`` and copy its png to ``plots/``."""
+    def _ccf_map(self, name, model, tag, force, planet=None) -> None:
+        """Run the all-rows CCF detection map for one model into ``results/ccf_map_<planet>_<species>_<vmr>/`` and copy its png to ``plots/``."""
         from ..analysis.ccf_map import run_ccf_map
 
-        dest = self.results / f"ccf_map_{tag}"
+        planet = planet or self.planet_for(name)
+        ptag = planet.replace(" ", "")
+        dest = self.results / f"ccf_map_{ptag}_{tag}"
         if not force and not _outdated(dest / "detection_map.npz", self.merged(name), model):
             return
         merged = require(self.merged(name), "Run the merge step first.")
@@ -463,12 +471,12 @@ class Analysis:
         log.info("ccf map %s x %s (%s frame) -> %s", name, tag, frame, dest)
         try:
             with _tee(self.logfile):
-                run_ccf_map(merged, model, dest, planet=self.planet_for(name), frame=frame,
+                run_ccf_map(merged, model, dest, planet=planet, frame=frame,
                             show=self.a.show, **kwargs)
         except (OSError, ValueError, RuntimeError) as exc:
             raise StepFailed(f"ccf map {tag}: {exc} (row logs in {dest / 'logs'})") from exc
         if (dest / "detection_map.png").exists():
-            shutil.copy2(dest / "detection_map.png", self.plots / f"ccf_map_{tag}.png")
+            shutil.copy2(dest / "detection_map.png", self.plots / f"ccf_map_{ptag}_{tag}.png")
 
     def _exotic_reference(self, model: Path) -> None:
         """weighted_ccf_refactored needs weights/w_dict_ref_H2O.csv for species other than H2O/CO."""
