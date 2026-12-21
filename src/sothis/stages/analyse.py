@@ -399,7 +399,7 @@ class Analysis:
             if "_anti_" in name:
                 continue  # read by the CCF as the partner of the planet file
             planet = self.planet_for(name)
-            models = self._models(planet, False, build=False)
+            models = self._models(planet, False, build=True)  # missing models are built here
             if not models:
                 self.failures.append(f"ccf {name}: no model for {planet}")
                 log.error("ccf %s: no model for %s; add one tagged _planet-<x> or with "
