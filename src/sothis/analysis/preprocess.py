@@ -11,7 +11,9 @@ Steps:
    baseline-subtracted flux
 
 Input: ``postavg_*.dat`` from the PSF subtraction / pycrires, space separated,
-4 columns (wavelength, flux, error, wok) or 5 for all rows (+ rho_px).
+planet files: 4 columns (wavelength, flux, error, wok) from the L/M PSF
+subtraction or 5 from pycrires (+ additional error); all-rows files
+(``*all_rows*``): 5 columns (+ rho_px). The file name decides which.
 Output: ``<name>_preprocessed.csv`` next to the input.
 """
 
@@ -39,8 +41,12 @@ class PreprocessOptions:
     min_points: int = 100  # spectra with fewer points after cleaning are dropped
 
 
-def read_extracted(path: str | Path) -> tuple[pd.DataFrame, bool]:
-    """Read a postavg_*.dat file. Returns (spectrum, all_rows)."""
+def read_extracted(path: str | Path, all_rows: bool | None = None) -> tuple[pd.DataFrame, bool]:
+    """Read a postavg_*.dat file. Returns (spectrum, all_rows).
+
+    ``all_rows`` defaults to "all_rows" in the file name: the column count alone
+    can't tell, because pycrires planet files carry a 5th (error) column too.
+    """
     spectrum = pd.read_csv(
         path,
         names=["wavelength", "flux", "error", "wok", "rho_px"],
@@ -48,7 +54,8 @@ def read_extracted(path: str | Path) -> tuple[pd.DataFrame, bool]:
         sep=" ",
         header=None,
     )
-    all_rows = bool(spectrum["rho_px"].notna().any())
+    if all_rows is None:
+        all_rows = "all_rows" in Path(path).name
     if not all_rows:
         # single spectrum: exactly the column names (and output) of the original script
         spectrum.columns = ["wavelength", "flux", "error", "?", "additional_error"]
