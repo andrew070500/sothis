@@ -137,7 +137,7 @@ def common_trace_orders(folder: Path) -> list[str]:
     for f in sorted(folder.glob("cr2res_obs_nodding_trace_wave_*.fits")):
         if f.name.endswith(".orig.fits"):
             continue
-        with fits.open(f) as hdu:
+        with fits.open(f, memmap=False) as hdu:
             orders = [set(int(x) for x in hdu[d].data["Order"]) for d in (1, 2, 3)]
             common = set.intersection(*orders)
             if all(o == common for o in orders):
@@ -268,7 +268,7 @@ def stellar_model(ctx) -> dict:
     say(f"stellar spectrum from {len(files)} files")
     all_spec, all_err, ref_wave = [], [], None
     for i, f in enumerate(files):
-        with fits.open(f) as hdu:
+        with fits.open(f, memmap=False) as hdu:
             total_rows = hdu["SPEC"].data.shape[2]
             c = int(np.round((total_rows - 1) / 2))
             central = list(range(c - half, c + half + 1))
@@ -356,7 +356,7 @@ def write_planets(ctx) -> None:
     pl_spec, pl_err = np.zeros(shape), np.zeros(shape)
     an_spec, an_err = np.zeros(shape), np.zeros(shape)
     for j, f in enumerate(files):
-        with fits.open(f) as hdu:
+        with fits.open(f, memmap=False) as hdu:
             total_rows = hdu["SPEC"].data.shape[2]
             spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
             err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
@@ -417,7 +417,7 @@ def write_all_rows(ctx) -> None:
     s = stellar_model(ctx)
     files = _fits_files(ctx["product"] / "remove_systematics", o["nod"])
     n_pix, chunk, rows, half = len(s["wave"]), s["chunk"], s["rows"], s["half"]
-    with fits.open(files[0]) as hdu:
+    with fits.open(files[0], memmap=False) as hdu:
         total_rows = hdu["SPEC"].data.shape[2]
     centre = (total_rows - 1) / 2
     row_ids = np.arange(half, total_rows - half)  # rows whose 5-row window fits in the slit
@@ -430,7 +430,7 @@ def write_all_rows(ctx) -> None:
     fsum = np.zeros((len(row_ids), n_pix))
     wsum = np.zeros((len(row_ids), n_pix))
     for f in files:
-        with fits.open(f) as hdu:
+        with fits.open(f, memmap=False) as hdu:
             spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
             err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
         for i, start in enumerate(range(0, n_pix, chunk)):
