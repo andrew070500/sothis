@@ -480,22 +480,28 @@ def input_dates(input_path: Path) -> list[str]:
 
 
 def expected_position(planet: str, dates: list[str], frame: str,
-                      wip_name: str | None = None) -> tuple[float | None, float | None]:
-    """(velocity [km/s], separation [arcsec]) where the planet should show up in the map.
+                      wip_name: str | None = None) -> tuple[float | None, float | None, float | None]:
+    """(velocity [km/s], separation [arcsec], telluric velocity [km/s]) for the map's guide lines.
+
+    The telluric velocity is where Earth-frame lines (water!) land in this frame.
 
     Velocity: mean planet RV over the nights in the system frame, 0 in the planet
     frame. Separation: mean whereistheplanet separation, on the + side (the
     planet side of the all-rows files). None for what can't be computed.
     """
-    v_exp = sep = None
+    v_exp = sep = v_tel = None
     if dates:
         try:
             if frame == "system":
                 from ._paths import velocity_class
                 Velocity = velocity_class()
-                v_exp = float(np.mean([Velocity.get(planet, d)["vrad_planet"] for d in dates]))
+                vels = [Velocity.get(planet, d) for d in dates]
+                v_exp = float(np.mean([v["vrad_planet"] for v in vels]))
+                v_tel = float(-np.mean([v["vrad_tot"] - v["vrad_planet"] for v in vels]))
             else:
                 v_exp = 0.0
+                v_tel = float(-np.mean([Velocity.get(planet, d)["vrad_tot"] for d in dates]))
+            print(f"Telluric (Earth) rest frame in this map: {v_tel:.1f} km/s (grey line)")
         except Exception as exc:  # noqa: BLE001 - lines are optional
             print(f"Expected planet velocity not available ({exc})")
         try:
@@ -512,7 +518,7 @@ def expected_position(planet: str, dates: list[str], frame: str,
         except Exception as exc:  # noqa: BLE001
             print(f"Expected planet separation not available ({exc})")
     print(f"Expected position of {planet}: velocity {v_exp} km/s, separation {sep} arcsec")
-    return v_exp, sep
+    return v_exp, sep, v_tel
 
 
 def plot_detection_map(
@@ -525,12 +531,12 @@ def plot_detection_map(
     center_row: float | None,
     title: str,
     show: bool,
-    expected: tuple[float | None, float | None] | None = None,
+    expected: tuple | None = None,
 ) -> None:
     """Plot velocity-dependent S/N across extracted rows.
 
-    ``expected`` = (velocity [km/s], spatial offset [arcsec]) of the planet:
-    drawn as white dashed lines where known.
+    ``expected`` = (velocity [km/s], spatial offset [arcsec][, telluric velocity])
+    of the planet: white dashed lines, telluric frame as a grey dotted line.
     """
     y, y_label, categorical_labels = make_spatial_axis(
         row_ids, pixel_scale_arcsec, center_row
@@ -563,7 +569,10 @@ def plot_detection_map(
     ax.set_title(title)
 
     if expected is not None:
-        v_exp, y_exp = expected
+        v_exp, y_exp = expected[:2]
+        v_tel = expected[2] if len(expected) > 2 else None
+        if v_tel is not None and np.isfinite(v_tel):
+            ax.axvline(v_tel, color="grey", ls=":", lw=1.2)
         if v_exp is not None and np.isfinite(v_exp):
             ax.axvline(v_exp, color="white", ls="--", lw=1)
         if y_exp is not None and np.isfinite(y_exp) and categorical_labels is None:
