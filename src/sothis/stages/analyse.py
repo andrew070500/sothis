@@ -306,7 +306,14 @@ class Analysis:
             out = self.merged(name)
             # weighted_ccf_refactored.py reads csv only, so planet tables also get a .csv
             want_csv = name != ALL_ROWS
-            inputs = [output_path(self.spectra / n / name) for n in nights]
+            use = nights
+            if name == ALL_ROWS and self.a.all_rows_skip:
+                use = [n for n in nights if not _skipped(n, self.a.all_rows_skip)]
+                log.info("all rows: leaving out %s (analyse.all_rows_skip)",
+                         ", ".join(sorted(set(nights) - set(use))) or "nothing")
+                if not use:
+                    raise StepFailed("analyse.all_rows_skip leaves no night for the all-rows map")
+            inputs = [output_path(self.spectra / n / name) for n in use]
             if not force and not _outdated(out, *inputs) and (
                     not want_csv or not _outdated(self.merged(name, ".csv"), *inputs)):
                 continue
@@ -314,7 +321,7 @@ class Analysis:
             log.info("merge %s (%s frame)", name, frame)
             try:
                 merge_folder(self.spectra, csv_name, self.planet_for(name), frame,
-                             self.a.merge_options.get("chunk_gap", 1000), want_csv, nights)
+                             self.a.merge_options.get("chunk_gap", 1000), want_csv, use)
             except (OSError, ValueError, KeyError) as exc:
                 raise StepFailed(f"merge {name}: {exc}") from exc
 
@@ -531,6 +538,12 @@ def _tee(logfile: Path):
     logfile.parent.mkdir(parents=True, exist_ok=True)
     with open(logfile, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(_Tee(sys.stdout, fh)):
         yield
+
+
+def _skipped(night: str, skip: list[str]) -> bool:
+    """True if ``night`` (<date>_<setting>) is named in ``skip`` by its name or its band letter (e.g. K)."""
+    setting = night.rsplit("_", 1)[-1]
+    return any(night == s or (len(s) == 1 and setting.upper().startswith(s.upper())) for s in skip)
 
 
 def _outdated(output: Path, *inputs: Path) -> bool:

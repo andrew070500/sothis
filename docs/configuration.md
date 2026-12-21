@@ -78,6 +78,7 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order |
 | `cut_tellurics` | `false` | locate telluric lines in the stellar spectrum and cut them in preprocess |
 | `all_rows_frame` | `system` | velocity frame for all-rows spectra: `system` (barycentric + systemic only) or `planet` |
+| `all_rows_skip` | `[]` | nights (`2025-09-30_K2148`) or bands (`K`) left out of the all-rows map only; the planet CCFs keep them |
 | `models` | | list of CCF templates, each a csv path (or `{file: ...}`) or `{species: [...], vmr: [...]}` to build. Each planet uses only its own models: a file whose name ends in `_planet-<x>` (e.g. `_planet-b`, `_planet-betPicc`) or whose entry has `planet: bet Pic c` is used for that planet only; untagged files for every planet; species/VMR entries are built once per planet; `options: {radius: 1.2}` on an entry overrides `model_options` for it |
 | `model_options` | | options for building models (below) |
 | `preprocess_options` | | options for preprocess (below) |

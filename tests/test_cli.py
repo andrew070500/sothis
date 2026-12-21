@@ -575,3 +575,9 @@ def test_models_follow_their_planet_tag(tmp_path):
     assert analyse.planet_matches("betPicb", "bet Pic b")
     assert not analyse.planet_matches("b", "bet Pic c")
     assert analyse.planet_matches(None, "bet Pic c")
+
+
+def test_all_rows_skip_matches_names_and_bands():
+    assert analyse._skipped("2025-09-30_K2148", ["K"])
+    assert analyse._skipped("2025-09-30_K2148", ["2025-09-30_K2148"])
+    assert not analyse._skipped("2025-09-30_L3412", ["K"])

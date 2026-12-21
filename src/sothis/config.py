@@ -112,6 +112,8 @@ class AnalyseConfig:
     # velocity frame for all-rows spectra: system (barycentric + systemic only,
     # blind search: CCF peak at 0 = star, elsewhere = planet) or planet
     all_rows_frame: str = "system"
+    # nights (name) or bands (letter, e.g. K) left out of the all-rows map only
+    all_rows_skip: list[str] = field(default_factory=list)
     models: list[ModelSpec] = field(default_factory=list)
     model_options: dict[str, Any] = field(default_factory=dict)
     preprocess_options: dict[str, Any] = field(default_factory=dict)
@@ -195,6 +197,7 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         planet_names=[str(n) for n in names] if names else None,
         cut_tellurics=bool(data.get("cut_tellurics", False)),
         all_rows_frame=frame,
+        all_rows_skip=[str(x) for x in (data.get("all_rows_skip") or [])],
         models=models,
         model_options=model_options,
         preprocess_options=options("preprocess_options", PREPROCESS_OPTIONS),
