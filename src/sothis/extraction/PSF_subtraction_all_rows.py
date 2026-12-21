@@ -287,12 +287,20 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
     ext_lib = {planet_name: [] for planet_name in planets}
     order_lib = {planet_name: [] for planet_name in planets}
 
+    # Orders traced on every chip. A partial edge order found on some chips
+    # only (e.g. L3244 order 1 on chips 2 and 3) would shift the row index of
+    # the other orders on those chips; ``map_order`` is the row of the
+    # trace/extraction table, ``order`` the position among the common orders.
+    with fits.open(calibname) as tw_hdul:
+        chip_orders = [list(tw_hdul[e].data['Order']) for e in range(1, nexts)]
+    common_orders = set.intersection(*map(set, chip_orders))
+
     for iext in range(1,nexts):
-        for order in range(0,norders):
+        rows = [i for i, o in enumerate(chip_orders[iext-1]) if o in common_orders]
+        for order, map_order in enumerate(rows[:norders]):
             print("Extension, order, frame:")
             print([iext,order,framenr])
 
-            map_order = order # For the input to make_fluxlist, the order nr gets remapped in M-band
             try:
                 xyrfeln, wlstep = make_fluxlist(dataname, countname, calibname, reprname, normname, iext, map_order)
             except IndexError:
@@ -314,6 +322,9 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
                 z = np.median(sort_arr[:, 2][i:i+100]) # Median of errors rather than scatter of points to avoid bp influence
                 sort_new.append([x, y, z])
                 i += 100
+            if not sort_new:
+                print(f"[WARNING]: Chip {iext}, order {order}: fewer than 100 pixels, skipped")
+                continue
             sort_new = np.vstack(sort_new)
             try: psf_spline, mask = ex.spline_psf(sort_new, flag=True, oversample=1)
             except ValueError:
