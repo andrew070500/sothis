@@ -30,6 +30,27 @@ def test_stage_links_only_listed_frames(tmp_path):
         reducer.stage(src, cfg, tmp_path / "work")
 
 
+def test_backgrounds_at_two_positions_are_refused(tmp_path):
+    def frame(name, pos):
+        hdu = fits.PrimaryHDU()
+        hdu.header["HIERARCH ESO INS1 FSEL ABSPOSY"] = pos
+        hdu.writeto(tmp_path / name)
+        return name
+    star = [frame("s.fits", 0.007)]
+    same, other = frame("b1.fits", -0.001), frame("b2.fits", -0.212)
+    cfg = tmp_path / "config.yml"
+
+    def write(background):
+        cfg.write_text(yaml.safe_dump({"files": {"star": {"object": star, "background": background}}}))
+    write([same])
+    reducer.check_positions(tmp_path, cfg)
+    write([other])  # one position only: hipipe accepts it, whatever its value
+    reducer.check_positions(tmp_path, cfg)
+    write([same, other])
+    with pytest.raises(StepFailed, match="star background frames were taken at 2 positions"):
+        reducer.check_positions(tmp_path, cfg)
+
+
 def test_commit_refuses_modified_checkout(tmp_path):
     def git(*a):
         subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a],

@@ -28,6 +28,7 @@ replaced by the observation folder name):
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import logging
@@ -38,6 +39,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from astropy.io import fits
 
 from ...runner import StepFailed, require, run
 
@@ -130,6 +132,36 @@ def stage(source: Path, config: Path, work: Path) -> None:
     shutil.copyfile(config, work / "config" / "config.yml")
 
 
+def check_positions(source: Path, config: Path) -> None:
+    """StepFailed if background frames were taken at more positions than their object frames.
+
+    hipipe numbers the positions of the backgrounds from the highest down and then
+    looks for backgrounds with the number of the object; with an extra position it
+    stops with "Mixing several DIT values ... set()", which does not name the cause.
+    """
+    conf = yaml.safe_load(config.read_text())
+    date = (conf.get("observation") or {}).get("date")
+    new = isinstance(date, datetime.date) and date >= datetime.date(2025, 1, 15)
+    key = "HIERARCH ESO SEQ RELOFFSETY" if new else "HIERARCH ESO INS1 FSEL ABSPOSY"  # as hipipe
+    for obj in ("star", "companion"):
+        files, where = conf["files"].get(obj) or {}, {}
+        for kind in ("object", "background"):
+            where[kind] = {}
+            for name in files.get(kind) or []:
+                if isinstance(name, list):  # position given by hand
+                    continue
+                try:
+                    pos = round(float(fits.getheader(source / name)[key]), 1) + 0.0
+                except (OSError, KeyError):
+                    continue
+                where[kind].setdefault(pos, []).append(name)
+        if where["object"] and len(where["background"]) > len(where["object"]):
+            seen = "; ".join(f"{pos:.1f}: {len(n)} frames from {n[0]}" for pos, n in sorted(where["background"].items()))
+            raise StepFailed(f"{config}: the {obj} background frames were taken at {len(where['background'])} "
+                             f"positions ({seen}) but the {obj} at {', '.join(f'{x:.1f}' for x in sorted(where['object']))}. "
+                             "List only the backgrounds taken at the same position.")
+
+
 def reduce(cfg, obs, dirs, info) -> None:
     """Reduce one night with hipipe and write star.dat and the planet spectra."""
     opts, night = options(cfg), dirs.name
@@ -147,6 +179,7 @@ def reduce(cfg, obs, dirs, info) -> None:
 
     work = dirs.extr / "hirise"
     stage(require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive."), paths["config"], work)
+    check_positions(obs.raw, paths["config"])
     if opts.get("sky"):
         sky = require(path_for(opts, "sky", night), "Check 'hirise: sky:' in the config.")
         shutil.copytree(sky, work / "sky", dirs_exist_ok=True)
