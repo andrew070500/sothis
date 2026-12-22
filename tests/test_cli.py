@@ -138,7 +138,7 @@ def test_unknown_reducer_is_reported(tmp_path):
 def test_hirise_needs_its_section(tmp_path):
     from sothis.stages import reduce
     cfg = Config.load(write_cfg(tmp_path, reduce={"reducer": "hirise"}))
-    with pytest.raises(Exception, match="Set 'hirise: hipipe:'"):
+    with pytest.raises(Exception, match="Set 'hirise: config:'"):
         reduce.run_stage(cfg)
 
 

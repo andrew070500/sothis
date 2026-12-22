@@ -201,7 +201,8 @@ class State:
 
 def run_hipipe(a: argparse.Namespace) -> None:
     """Reduce the prepared night with hipipe, step by step; writes the path of its FITS file to ``--product-list``."""
-    sys.path.insert(0, a.hipipe)
+    if a.hipipe not in sys.path:  # a checkout, not the installed hipipe
+        sys.path.insert(0, a.hipipe)
     import hipipe
     from hipipe.utils import ReductionParameters, process_target
     try:  # the 2 s default is shorter than the ESO SkyCalc service often needs

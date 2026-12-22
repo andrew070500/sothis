@@ -40,6 +40,11 @@ dependencies = [
     "matplotlib",
     "PyYAML",
     "tqdm",
+    "pandas",
+    # K/H/J reducer
+    "pycrires",
+    # HiRISE reducer, pinned: the reference nights are reproduced with this version
+    "hipipe @ git+https://gitlab.lam.fr/hirise/pipeline.git@ff0b1921ea55d954ae9832e294bdaa495124397d",
 ]
 
 
@@ -52,9 +57,6 @@ dev = [
     "pre-commit",
 ]
 
-# HiRISE H band: hipipe itself is a separate checkout (see docs/configuration.md)
-hirise = ["pandas"]
-
 # CRIRES+ L/M reduction: needs esorex with the cr2res and molecfit recipes
 # (installed separately); the Python recipes run without pyesorex/pycpl.
 crires_lm = [
@@ -64,11 +66,6 @@ crires_lm = [
 # (SOTHIS_USE_PYESOREX=1); needs CPL >= 7.4 and ESO's package index.
 pyesorex = [
     "pyesorex",
-]
-
-# CRIRES+ K/H/J reduction with pycrires, in the same environment as SOTHIS
-pycrires = [
-    "pycrires",
 ]
 
 # PSF subtraction (sothis extract) and whereistheplanet

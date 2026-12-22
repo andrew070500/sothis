@@ -119,7 +119,7 @@ but different NDIT with a warning).
 (`pycrires: python:` in the config). pycrires extracts the spectra itself, so
 `sothis extract` is skipped for this reducer.
 
-**`hirise`** (HiRISE H band). Runs an unmodified hipipe checkout in its own Python.
+**`hirise`** (HiRISE H band). Runs hipipe, unmodified, which is installed with SOTHIS.
 You give the list of star, companion and background frames and the processed daily
 calibrations (see [configuration.md](configuration.md#hirise-only-for-hirise-nights)).
 It works in resumable steps like the other reducers and writes the planet and

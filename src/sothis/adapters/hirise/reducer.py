@@ -1,7 +1,8 @@
 """``reduce: reducer: hirise``: HiRISE H-band nights with hipipe.
 
-hipipe (https://gitlab.lam.fr/hirise/pipeline, MIT) is not part of SOTHIS: it is
-called, unmodified, from the checkout named in the config. Layout of one night:
+hipipe (https://gitlab.lam.fr/hirise/pipeline, MIT) is installed together
+with SOTHIS, at the version pinned in pyproject.toml, and is called unmodified.
+Layout of one night:
 
     <obs>/extr/hirise/raw/       links to the raw frames, ESO archive names
     <obs>/extr/hirise/config/    copy of the hipipe config.yml
@@ -20,21 +21,23 @@ have to be given. Options (top-level ``hirise:`` section; ``{night}`` is
 replaced by the observation folder name):
 
     hirise:
-      hipipe: ~/software/hipipe        # git checkout
-      commit: 79895c04                 # refuse to run with another version
-      python: ~/envs/hipipe/bin/python # default: SOTHIS's own Python
       config: ~/hirise/{night}/config.yml
       calib:  ~/hirise/{night}/calib   # folder that holds final/ (or calib/)
       models: ~/Models/Spectra         # holds BT-NextGen/
       sky:    ~/hirise/{night}/sky     # optional
       parameters:                      # optional, hipipe ReductionParameters
         extract_window_star: 60
+
+To use another hipipe than the installed one: ``hipipe:`` (a git checkout), ``commit:``
+(refuse to run with another version) and ``python:`` (default: SOTHIS's own Python).
 """
 
 from __future__ import annotations
 
 import datetime
+import fcntl
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
@@ -42,6 +45,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -52,8 +56,8 @@ from ...runner import StepFailed, require, run
 log = logging.getLogger("sothis")
 
 WORKER = Path(__file__).resolve().parent / "worker.py"
-REQUIRED = ("hipipe", "config", "calib", "models")
-KNOWN = {*REQUIRED, "commit", "python", "sky", "parameters"}
+REQUIRED = ("config", "calib", "models")
+KNOWN = {*REQUIRED, "hipipe", "commit", "python", "sky", "parameters"}
 
 
 def options(cfg) -> dict:
@@ -78,8 +82,20 @@ def path_for(opts: dict, key: str, night: str) -> Path:
     return Path(str(opts[key]).replace("{night}", night)).expanduser()
 
 
+LFS = b"version https://git-lfs"
+LFS_URL = "https://gitlab.lam.fr/hirise/pipeline.git/info/lfs"
+# asks another Python where its hipipe is, without importing it
+FIND = """
+import base64, hashlib, importlib.metadata as m, json
+d = m.distribution("hipipe")
+changed = [str(f) for f in d.files or [] if f.suffix == ".py" and f.hash and base64.urlsafe_b64encode(
+    hashlib.new(f.hash.mode, f.read_binary()).digest()).rstrip(b"=").decode() != f.hash.value]
+print(json.dumps({"changed": changed, "root": str(d.locate_file("")), "origin": json.loads(d.read_text("direct_url.json") or "{}")}))
+"""
+
+
 def commit_of(hipipe: Path) -> str:
-    """Commit of the hipipe checkout; StepFailed if it is not a clean git checkout."""
+    """Commit of a hipipe checkout; StepFailed if it is not a clean git checkout."""
     def git(*args):
         out = subprocess.run(["git", "-C", str(hipipe), *args], capture_output=True, text=True)
         if out.returncode != 0:
@@ -88,29 +104,127 @@ def commit_of(hipipe: Path) -> str:
     sha = git("rev-parse", "HEAD")
     if git("status", "--porcelain", "--untracked-files=no", "--", "hipipe"):
         raise StepFailed(f"The hipipe checkout {hipipe} has local changes; SOTHIS runs it unmodified only")
-    for f in sorted((hipipe / "hipipe" / "data").glob("*.fits")):
-        with open(f, "rb") as fh:
-            if fh.read(23) == b"version https://git-lfs":
-                raise StepFailed(f"{f} is only a git-lfs placeholder; run 'git lfs pull' in {hipipe}")
+    if placeholders(hipipe):
+        raise StepFailed(f"{placeholders(hipipe)[0]} is only a git-lfs placeholder; run 'git lfs pull' in {hipipe}")
     return sha
 
 
-def tools(cfg) -> dict[str, str | None]:
-    """What the reducer needs: hipipe importable in its Python, pandas in SOTHIS's (None if not)."""
-    pandas = importlib.util.find_spec("pandas")
-    found = {f"pandas in {sys.executable}": pandas.origin if pandas else None}
-    opts, py = options(cfg), python_for(cfg)
-    name = f"hipipe in {py}"
-    if not opts.get("hipipe"):
-        return {**found, name: None}
-    code = "import sys; sys.path.insert(0, sys.argv[1]); import hipipe; print(hipipe.__file__)"
+def placeholders(root: Path) -> list[Path]:
+    """Data files of the hipipe under ``root`` that are git-lfs placeholders instead of the real file."""
+    found = []
+    for f in sorted((root / "hipipe" / "data").glob("*.fits")):
+        with open(f, "rb") as fh:
+            if fh.read(len(LFS)) == LFS:
+                found.append(f)
+    return found
+
+
+def fetch_data(root: Path) -> None:
+    """:func:`download_data`, one night at a time: nights that run in parallel wait for the first."""
+    if not placeholders(root):
+        return
+    name = hashlib.sha256(str(root).encode()).hexdigest()[:16]
+    with open(Path(tempfile.gettempdir()) / f"sothis-hipipe-{os.getuid()}-{name}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        download_data(root)
+
+
+def download_data(root: Path) -> None:
+    """Fetch the large data files that pip leaves out of hipipe, with git-lfs, and check them.
+
+    hipipe keeps them in git-lfs; pip may install small text files that name the real
+    file's sha256 and size. ``git lfs smudge`` turns such a text into the real file."""
+    todo = placeholders(root)
+    if not todo:
+        return
+    if shutil.which("git-lfs") is None:
+        raise StepFailed("hipipe's data files have to be downloaded once with git-lfs, which is not installed "
+                         "(macOS: brew install git-lfs; Linux: package git-lfs; conda: conda install git-lfs)")
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "init", "-q", tmp], check=True, capture_output=True)
+        for f in todo:
+            pointer = f.read_bytes()
+            want = dict(line.split(" ", 1) for line in pointer.decode().splitlines() if " " in line)
+            log.info("   downloading hipipe data file %s (%.1f MB, first use only)", f.name, int(want["size"]) / 1e6)
+            out = subprocess.run(["git", "-c", f"lfs.url={LFS_URL}", "lfs", "smudge"], cwd=tmp, input=pointer,
+                                 capture_output=True, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "0"})
+            if "sha256:" + hashlib.sha256(out.stdout).hexdigest() != want["oid"]:
+                raise StepFailed(f"Could not download hipipe's data file {f.name}: "
+                                 f"{out.stderr.decode(errors='replace').strip()[-300:] or 'wrong checksum'}")
+            part = f.with_name(f"{f.name}.part")
+            try:
+                part.write_bytes(out.stdout)
+                part.replace(f)
+            except OSError as exc:
+                raise StepFailed(f"Cannot write hipipe's data file in {f.parent}: {exc}") from exc
+            finally:
+                part.unlink(missing_ok=True)
+
+
+def installed(cfg) -> tuple[Path, str] | None:
+    """(folder, commit) of the hipipe installed in :func:`python_for`, or None if there is none."""
     try:
-        out = subprocess.run([py, "-c", code, str(Path(opts["hipipe"]).expanduser())],
-                             capture_output=True, text=True, timeout=120,
+        out = subprocess.run([python_for(cfg), "-c", FIND], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    info = json.loads(out.stdout)
+    if info["changed"]:
+        raise StepFailed(f"The installed hipipe has local changes ({', '.join(info['changed'])}); "
+                         "SOTHIS runs it unmodified only")
+    return Path(info["root"]), info["origin"].get("vcs_info", {}).get("commit_id", "")
+
+
+def pinned() -> str:
+    """The hipipe requirement of the installed SOTHIS, e.g. ``hipipe @ git+https://...@<commit>`` ('' if unknown)."""
+    try:
+        wanted = importlib.metadata.requires("sothis") or []
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+    return next((w for w in wanted if w.startswith("hipipe") and "git+" in w), "")
+
+
+def find_hipipe(cfg) -> tuple[Path, str]:
+    """(folder to import hipipe from, commit): the ``hirise: hipipe:`` checkout, else the installed one."""
+    opts = options(cfg)
+    if opts.get("hipipe"):
+        root = Path(str(opts["hipipe"])).expanduser()
+        return root, commit_of(root)
+    found = installed(cfg)
+    if found is None:
+        raise StepFailed(f"hipipe is not installed in {python_for(cfg)}; install SOTHIS again (pip install -e .)")
+    root, sha = found
+    if not sha:
+        raise StepFailed(f"The hipipe in {root} was not installed from its git repository, so its version is "
+                         "unknown; install SOTHIS again (pip install -e .)")
+    pin = pinned()
+    if pin and not opts.get("commit") and not opts.get("python") and not sha.startswith(pin.rpartition("@")[2]):
+        # pip keeps an older hipipe when both have the same version number
+        raise StepFailed(f"The installed hipipe is {sha[:8]}, not the version this SOTHIS was tested with. Update it "
+                         f"with: pip install --force-reinstall --no-deps '{pin}'")
+    fetch_data(root)
+    return root, sha
+
+
+def tools(cfg) -> dict[str, str | None]:
+    """What the reducer needs: hipipe in its Python, pandas in SOTHIS's (None if not)."""
+    pandas = importlib.util.find_spec("pandas")
+    py = python_for(cfg)
+    found = {f"pandas in {sys.executable}": pandas.origin if pandas else None, f"hipipe in {py}": None}
+    own = options(cfg).get("hipipe")
+    where = Path(str(own)).expanduser() if own else (installed(cfg) or (None,))[0]
+    if where is None:
+        return found
+    code = "import sys; sys.argv[1] in sys.path or sys.path.insert(0, sys.argv[1]); import hipipe; print(hipipe.__file__)"
+    try:
+        out = subprocess.run([py, "-c", code, str(where)], capture_output=True, text=True, timeout=120,
                              env={**os.environ, "MPLBACKEND": "Agg"})
     except (OSError, subprocess.TimeoutExpired):
-        return {**found, name: None}
-    return {**found, name: out.stdout.strip().splitlines()[-1] if out.returncode == 0 else None}
+        return found
+    if out.returncode == 0:
+        found[f"hipipe in {py}"] = out.stdout.strip().splitlines()[-1]
+    return found
 
 
 def frames_in(config: Path) -> list[str]:
@@ -192,11 +306,11 @@ def reduce(cfg, obs, dirs, info) -> None:
     if not any((paths["calib"] / d).is_dir() for d in ("final", "calib")):
         raise StepFailed(f"{paths['calib']} has no final/ or calib/ folder with the processed calibrations")
     if importlib.util.find_spec("pandas") is None:
-        raise StepFailed(f"The hirise reducer needs pandas in {sys.executable} (pip install 'sothis[hirise]')")
-    sha = commit_of(paths["hipipe"])
+        raise StepFailed(f"The hirise reducer needs pandas in {sys.executable} (pip install pandas)")
+    hipipe, sha = find_hipipe(cfg)
     wanted = str(opts.get("commit") or "")
     if wanted and not sha.startswith(wanted):
-        raise StepFailed(f"hipipe is at {sha[:8]} but the config asks for {wanted} (git checkout {wanted})")
+        raise StepFailed(f"hipipe is at {sha[:8]} but the config asks for {wanted}")
     if obs.raw is None:
         raise StepFailed(f"{night}: give 'raw:' (the ESO download) to reduce it")
 
@@ -227,7 +341,7 @@ def reduce(cfg, obs, dirs, info) -> None:
         sky = require(path_for(opts, "sky", night), "Check 'hirise: sky:' in the config.")
         shutil.copytree(sky, work / "sky", dirs_exist_ok=True)
     log.info("   hipipe %s, calibrations %s", sha[:8], paths["calib"])
-    run([python_for(cfg), str(WORKER), "--hipipe", str(paths["hipipe"]), "--workdir", str(work),
+    run([python_for(cfg), str(WORKER), "--hipipe", str(hipipe), "--workdir", str(work),
          "--calib", str(paths["calib"]), "--models", str(paths["models"]),
          "--product-list", str(work / "product.txt"), "--state", str(state),
          "--parameters", json.dumps(opts.get("parameters") or {})],

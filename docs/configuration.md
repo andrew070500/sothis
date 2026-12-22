@@ -67,9 +67,6 @@ observations:
   - raw: ~/ESO/2024-11-28_HiRISE   # star, companion and background frames
     name: 2024-11-28_H1567         # needed if raw holds backgrounds of other nights
 hirise:
-  hipipe: ~/software/hipipe
-  commit: 79895c04
-  python: ~/envs/hipipe/bin/python
   config: ~/hirise/{night}/config.yml
   calib: ~/hirise/{night}/calib
   models: ~/Models/Spectra
@@ -79,19 +76,19 @@ analyse:
 ```
 
 HiRISE gives the spectrum of one planet and no slit rows, so analyse these nights with
-`spectra: planets`. hipipe is run unmodified from your own checkout. `{night}` in a
+`spectra: planets`. hipipe is installed with SOTHIS and runs unmodified. `{night}` in a
 path is replaced by the observation folder name.
 
 | key | default | meaning |
 |---|---|---|
-| `hipipe` | required | git checkout of hipipe (with its `git lfs` files) |
-| `commit` | | refuse to run if the checkout is at another commit |
-| `python` | SOTHIS's own | interpreter with hipipe's dependencies |
 | `config` | required | hipipe `config.yml`: which frames are star, companion and background |
 | `calib` | required | folder holding `final/` with the processed daily calibrations |
 | `models` | required | folder holding `BT-NextGen/` |
 | `sky` | | folder with SkyCalc files to reuse; hipipe downloads them if unset |
 | `parameters` | hipipe defaults | hipipe `ReductionParameters`, e.g. `extract_window_star: 60` |
+| `hipipe` | the installed one | only to use another version: a git checkout of hipipe (with its `git lfs` files) |
+| `commit` | | refuse to run with another hipipe version |
+| `python` | SOTHIS's own | only if hipipe's dependencies are in another environment |
 
 The background frames listed in `config` matter most for a faint companion. On 7
 nights compared with reference products, the star agreed to about 4e-6 on all of

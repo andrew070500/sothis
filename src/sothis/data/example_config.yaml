@@ -20,21 +20,28 @@ observations:
   #   skip: true
 
 reduce:
-  reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (needs a hirise: section)
+  reducer: auto            # auto: per night from the headers (L/M -> crires_lm, K/H/J -> pycrires, HiRISE -> hirise) | crires_lm | pycrires | hirise
   molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
   mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
   gdas_profile: auto       # keep auto (download GDAS, monthly average if offline); none broke molecfit on Linux
   # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out
   clean: false             # true: rebuild raw/ and extr/ from scratch
 
-# Only for reducer: pycrires (K/H/J). Install it with SOTHIS (pip install -e ".[pycrires]");
-# set python: only if pycrires lives in another environment. Other options and their
+# Only for reducer: pycrires (K/H/J). pycrires is installed with SOTHIS;
+# set python: only to use one from another environment. Other options and their
 # defaults: see DEFAULTS in src/sothis/adapters/pycrires/worker.py.
 # pycrires:
 #   python: ~/venvs/pycrires/bin/python   # only for a separate pycrires environment
 #   extraction: all_rows     # planets | all_rows | both; if unset, follows extract.extraction
 
-extract:                   # skipped for reducer: pycrires, which writes the spectra itself
+# Only for HiRISE nights (H band). hipipe is installed with SOTHIS; {night} = observation folder
+# name. All options: docs/configuration.md.
+# hirise:
+#   config: ~/hirise/{night}/config.yml   # hipipe's list of star, companion and background frames
+#   calib: ~/hirise/{night}/calib         # processed daily calibrations (holds final/)
+#   models: ~/Models/Spectra              # holds BT-NextGen/
+
+extract:                   # skipped for pycrires and HiRISE nights, whose reducers write the spectra
   script: PSF_subtraction_all_rows
   extraction: planets      # planets (optimal extraction at each planet + anti position) | all_rows (every slit row, for detection maps; the default) | both
   planets: [betapicb]      # whereistheplanet names; default: target name + planet letters

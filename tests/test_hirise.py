@@ -258,3 +258,42 @@ def test_product_conversion(tmp_path):
     assert abs(planet[:, 1].mean()) < 1e-4          # baseline removed
     assert np.allclose(planet[:, 2], 1e-3)          # noise / star
     assert np.isclose(anti[:, 1].std(), planet[500:, 1].std())
+
+
+def test_installed_hipipe_is_the_default(tmp_path, monkeypatch):
+    """Without ``hipipe:`` the installed package is used; its git-lfs placeholders are replaced once."""
+    import hashlib
+    from types import SimpleNamespace
+    root, bin_ = tmp_path / "site", tmp_path / "bin"
+    data = root / "hipipe/data"
+    data.mkdir(parents=True)
+    bin_.mkdir()
+    real = b"SIMPLE  = the real file"
+    pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{hashlib.sha256(real).hexdigest()}\nsize 23\n"
+    (data / "Vega.fits").write_text(pointer)
+    cfg = SimpleNamespace(extra={"hirise": {}})
+    monkeypatch.setattr(reducer, "installed", lambda cfg: (root, "abc123"))
+    monkeypatch.setattr(reducer, "pinned", lambda: "hipipe @ git+https://x.org/h.git@def456")
+    with pytest.raises(StepFailed, match="force-reinstall --no-deps 'hipipe @ git.*def456'"):
+        reducer.find_hipipe(cfg)
+    monkeypatch.setattr(reducer, "pinned", lambda: "hipipe @ git+https://x.org/h.git@abc123")
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    answer = tmp_path / "answer"
+    (bin_ / "git-lfs").write_text(f'#!/bin/sh\ncat > /dev/null\necho x >> "{tmp_path}/calls"\ncat "{answer}"\n')
+    (bin_ / "git-lfs").chmod(0o755)
+    answer.write_bytes(b"<html>an error page</html>")
+    with pytest.raises(StepFailed, match="Could not download hipipe's data file Vega.fits"):
+        reducer.find_hipipe(cfg)
+    assert (data / "Vega.fits").read_text() == pointer  # a bad download changes nothing
+    answer.write_bytes(real)
+    assert reducer.find_hipipe(cfg) == (root, "abc123")
+    assert (data / "Vega.fits").read_bytes() == real and len(list(data.iterdir())) == 1
+    reducer.find_hipipe(cfg)
+    assert len((tmp_path / "calls").read_text().split()) == 2  # not downloaded again
+    (data / "Vega.fits").write_text(pointer)
+    monkeypatch.setattr(reducer.shutil, "which", lambda name: None)
+    with pytest.raises(StepFailed, match="git-lfs, which is not installed"):
+        reducer.find_hipipe(cfg)
+    monkeypatch.setattr(reducer, "installed", lambda cfg: None)
+    with pytest.raises(StepFailed, match="hipipe is not installed"):
+        reducer.find_hipipe(cfg)

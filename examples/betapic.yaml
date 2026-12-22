@@ -27,19 +27,16 @@ reduce:
   # molecfit_plugins: /opt/homebrew/lib/esopipes-plugins/molecfit-4.4.4   # found automatically if left out
   clean: false             # true: rebuild raw/ and extr/ from scratch
 
-# Only for reducer: pycrires (K/H/J). Install it with SOTHIS (pip install -e ".[pycrires]");
-# set python: only if pycrires lives in another environment. Other options and their
+# Only for reducer: pycrires (K/H/J). pycrires is installed with SOTHIS;
+# set python: only to use one from another environment. Other options and their
 # defaults: see DEFAULTS in src/sothis/adapters/pycrires/worker.py.
 # pycrires:
 #   python: ~/venvs/pycrires/bin/python   # only for a separate pycrires environment
 #   extraction: all_rows     # planets | all_rows | both; if unset, follows extract.extraction
 
-# Only for HiRISE nights (H band). hipipe is a separate checkout; {night} = observation folder
+# Only for HiRISE nights (H band). hipipe is installed with SOTHIS; {night} = observation folder
 # name. All options: docs/configuration.md.
 # hirise:
-#   hipipe: ~/software/hipipe             # git checkout, with its git-lfs files
-#   commit: 79895c04                      # refuse to run with another version
-#   python: ~/envs/hipipe/bin/python      # Python with hipipe's dependencies
 #   config: ~/hirise/{night}/config.yml   # hipipe's list of star, companion and background frames
 #   calib: ~/hirise/{night}/calib         # processed daily calibrations (holds final/)
 #   models: ~/Models/Spectra              # holds BT-NextGen/

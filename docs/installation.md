@@ -36,6 +36,14 @@ index) are **not** required. To use pyesorex anyway, install it with
 `pip install -e ".[pyesorex]" --extra-index-url https://ftp.eso.org/pub/dfs/pipelines/libraries`
 and set `SOTHIS_USE_PYESOREX=1`.
 
+This also installs [pycrires](https://github.com/tomasstolker/pycrires) (K/H/J) and
+[hipipe](https://gitlab.lam.fr/hirise/pipeline) (HiRISE) in the same environment. hipipe
+comes from its git repository, so pip needs `git` and a connection to gitlab.lam.fr. Its
+version is pinned in `pyproject.toml`, so an update of hipipe cannot change results
+unnoticed. pip leaves out four large data files of hipipe; the first HiRISE reduction
+downloads them with `git-lfs` and checks their checksums, so it needs `git-lfs` and a
+connection once (macOS: `brew install git-lfs`; conda: `conda install git-lfs`).
+
 The extras can also be installed separately:
 
 | extra | for | packages |
@@ -122,15 +130,8 @@ patched telluriccorr; leaving it unset gives ESO's unbounded behaviour.
 
 ## 4. pycrires reducer (CRIRES+ K/H/J)
 
-pycrires (<https://github.com/tomasstolker/pycrires>) can live in the same
-environment as SOTHIS:
-
-```bash
-pip install -e ".[pycrires]"
-```
-
-Leave `pycrires: python:` out of the config and SOTHIS uses its own Python.
-Only if pycrires lives in another environment, point SOTHIS at it:
+pycrires (<https://github.com/tomasstolker/pycrires>) is installed with
+SOTHIS and needs no settings. To use one from another environment, point SOTHIS at it:
 
 ```yaml
 pycrires:

@@ -11,19 +11,20 @@ and one config file per target.
 git clone https://github.com/andrew070500/sothis.git && cd sothis
 python3 -m venv ~/venvs/sothis && source ~/venvs/sothis/bin/activate   # Python >= 3.11; conda also works
 pip install -e ".[all]"          # or only what you need: .[crires_lm], .[extract], .[analyse]
+# pycrires (K/H/J) and hipipe (HiRISE) are always installed with it
 ```
 
 Full setup (ESO tools, patched molecfit, container, petitRADTRANS):
 [docs/installation.md](docs/installation.md). Known issues and expected
 warnings: [docs/known_issues.md](docs/known_issues.md).
 
-The reducer is chosen per night from its setting (`reduce: reducer: auto`, the default), or set in the config:
+The reducer is chosen per night from its FITS headers (`reduce: reducer: auto`, the default), or set in the config:
 
 | reducer | data | status | needs | spectra made by |
 |---|---|---|---|---|
 | `crires_lm` | CRIRES+ L/M | works | esorex + cr2res + molecfit | `sothis extract` (PSF subtraction) |
-| `pycrires` | CRIRES+ K/H/J | works, being tested | pycrires in its own env; set `pycrires: python:` | the reducer itself (extract is skipped) |
-| `hirise` | HiRISE H band | works, checked on 7 reference nights; needs the right background frames | a [hipipe](https://gitlab.lam.fr/hirise/pipeline) checkout; set `hirise:` | the reducer itself (extract is skipped) |
+| `pycrires` | CRIRES+ K/H/J | works, being tested | nothing else (pycrires is installed with SOTHIS) | the reducer itself (extract is skipped) |
+| `hirise` | HiRISE H band | works, checked on 7 reference nights; needs the right background frames | frame list, calibrations and star models, set in `hirise:` ([hipipe](https://gitlab.lam.fr/hirise/pipeline) is installed with SOTHIS) | the reducer itself (extract is skipped) |
 
 `sothis reduce` with `crires_lm` also needs ESO's `esorex` with the cr2res and molecfit
 recipes (pyesorex/pycpl are not needed). `sothis check` says what is missing.
