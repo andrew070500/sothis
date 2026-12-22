@@ -61,6 +61,12 @@ def test_commit_refuses_modified_checkout(tmp_path):
     git("add", ".")
     git("commit", "-m", "x")
     assert len(reducer.commit_of(tmp_path)) == 40
+    (tmp_path / "hipipe/data").mkdir()
+    pointer = tmp_path / "hipipe/data/x.fits"
+    pointer.write_text("version https://git-lfs.github.com/spec/v1\n")
+    with pytest.raises(StepFailed, match="git lfs pull"):
+        reducer.commit_of(tmp_path)
+    pointer.unlink()
     (tmp_path / "hipipe/x.py").write_text("a = 2\n")
     with pytest.raises(StepFailed, match="local changes"):
         reducer.commit_of(tmp_path)

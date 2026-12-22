@@ -82,6 +82,10 @@ def commit_of(hipipe: Path) -> str:
     sha = git("rev-parse", "HEAD")
     if git("status", "--porcelain", "--untracked-files=no", "--", "hipipe"):
         raise StepFailed(f"The hipipe checkout {hipipe} has local changes; SOTHIS runs it unmodified only")
+    for f in sorted((hipipe / "hipipe" / "data").glob("*.fits")):
+        with open(f, "rb") as fh:
+            if fh.read(23) == b"version https://git-lfs":
+                raise StepFailed(f"{f} is only a git-lfs placeholder; run 'git lfs pull' in {hipipe}")
     return sha
 
 

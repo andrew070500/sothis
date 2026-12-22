@@ -23,7 +23,7 @@ The reducer is chosen per night from its setting (`reduce: reducer: auto`, the d
 |---|---|---|---|---|
 | `crires_lm` | CRIRES+ L/M | works | esorex + cr2res + molecfit | `sothis extract` (PSF subtraction) |
 | `pycrires` | CRIRES+ K/H/J | works, being tested | pycrires in its own env; set `pycrires: python:` | the reducer itself (extract is skipped) |
-| `hirise` | HiRISE H band | works on one reference night; faint companions need the right background frames | a [hipipe](https://gitlab.lam.fr/hirise/pipeline) checkout; set `hirise:` | the reducer itself (extract is skipped) |
+| `hirise` | HiRISE H band | works, checked on 7 reference nights; needs the right background frames | a [hipipe](https://gitlab.lam.fr/hirise/pipeline) checkout; set `hirise:` | the reducer itself (extract is skipped) |
 
 `sothis reduce` with `crires_lm` also needs ESO's `esorex` with the cr2res and molecfit
 recipes (pyesorex/pycpl are not needed). `sothis check` says what is missing.

@@ -74,12 +74,12 @@ path is replaced by the observation folder name.
 | `sky` | | folder with SkyCalc files to reuse; hipipe downloads them if unset |
 | `parameters` | hipipe defaults | hipipe `ReductionParameters`, e.g. `extract_window_star: 60` |
 
-The companion background frames listed in `config` matter most for a faint
-companion. On one night compared with a reference product, the star agreed to
-about 3e-6 with any background set, while the typical difference of the companion
-went from 0.7 sigma with 2 background frames to 0.1 sigma with 22. The 22 frames
-were chosen to match that product, whose own list was not available. Keep the
-list used for each reduction.
+The background frames listed in `config` matter most for a faint companion. On 7
+nights compared with reference products, the star agreed to about 4e-6 on all of
+them. The companion agreed to 5e-6 on the night whose background list could be
+recovered (11 frames of that night), and to 0.1-0.2 sigma on 6 nights with a list of
+22 frames inferred from one of them. With only 2 background frames the difference
+was 0.7 sigma. Keep the list used for each reduction.
 
 Star backgrounds need care too. SOTHIS stops if they were taken at more positions
 than the star. Frames that contain light are not detected: on a night whose own
