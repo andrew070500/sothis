@@ -52,6 +52,9 @@ dev = [
     "pre-commit",
 ]
 
+# HiRISE H band: hipipe itself is a separate checkout (see docs/configuration.md)
+hirise = ["pandas"]
+
 # CRIRES+ L/M reduction: needs esorex with the cr2res and molecfit recipes
 # (installed separately); the Python recipes run without pyesorex/pycpl.
 crires_lm = [
@@ -111,6 +114,7 @@ sothis = [
     "adapters/crires_lm/molecfit_patched/*.patch",
     "adapters/crires_lm/container/**/*",
     "adapters/pycrires/*.py",
+    "adapters/hirise/*.py",
 ]
 
 

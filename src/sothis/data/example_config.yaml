@@ -20,7 +20,7 @@ observations:
   #   skip: true
 
 reduce:
-  reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (not yet)
+  reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (needs a hirise: section)
   molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
   mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
   gdas_profile: auto       # keep auto (download GDAS, monthly average if offline); none broke molecfit on Linux

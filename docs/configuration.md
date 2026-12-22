@@ -40,7 +40,7 @@ applied to each. `name` cannot be combined with a pattern.
 
 | key | default | meaning |
 |---|---|---|
-| `reducer` | `auto` | `auto` (per night from the setting: L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` (planned) |
+| `reducer` | `auto` | `auto` (per night from the setting: L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` (never chosen by `auto`) |
 | `molecfit_backend` | `auto` | `auto`, `native-patched`, `container`, `native`, `homebrew-clean`; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
 | `mf_wlc_max` | `0.03` | bound on the molecfit wavelength coefficients, in half-chip widths |
 | `gdas_profile` | `auto` | molecfit `GDAS_PROFILE`: `auto` downloads the night's atmosphere profile (monthly average if offline); `none` asks for the monthly average. Keep `auto`: with the ESO molecfit 4.3 on Linux, `none` made the stellar fit fail (error 15) on nights that pass with `auto`, and `auto` already falls back to the monthly average when the download fails |
@@ -56,6 +56,28 @@ applied to each. `name` cannot be combined with a pattern.
 
 Other worker options and their defaults are in `DEFAULTS` in
 `src/sothis/adapters/pycrires/worker.py`.
+
+## `hirise` (only for `reducer: hirise`)
+
+`auto` sends every H-band night to pycrires, so set `reducer: hirise` for the
+HiRISE nights. hipipe is run unmodified from your own checkout. `{night}` in a
+path is replaced by the observation folder name.
+
+| key | default | meaning |
+|---|---|---|
+| `hipipe` | required | git checkout of hipipe (with its `git lfs` files) |
+| `commit` | | refuse to run if the checkout is at another commit |
+| `python` | SOTHIS's own | interpreter with hipipe's dependencies |
+| `config` | required | hipipe `config.yml`: which frames are star, companion and background |
+| `calib` | required | folder holding `final/` with the processed daily calibrations |
+| `models` | required | folder holding `BT-NextGen/` |
+| `sky` | | folder with SkyCalc files to reuse; hipipe downloads them if unset |
+| `parameters` | hipipe defaults | hipipe `ReductionParameters`, e.g. `extract_window_star: 60` |
+
+`..._nomodel_0.dat` is the planet and `..._anti_nomodel_0.dat` the REF0 fibre.
+H-band files made before SOTHIS have these two names the other way round.
+hipipe runs in `python`; its product is converted in SOTHIS's own Python, whose
+numpy build sets the last digits (about 1e-15) of the spectra.
 
 ## `extract`
 

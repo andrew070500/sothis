@@ -135,10 +135,10 @@ def test_unknown_reducer_is_reported(tmp_path):
         reduce.run_stage(cfg)
 
 
-def test_hirise_says_not_implemented(tmp_path):
+def test_hirise_needs_its_section(tmp_path):
     from sothis.stages import reduce
     cfg = Config.load(write_cfg(tmp_path, reduce={"reducer": "hirise"}))
-    with pytest.raises(Exception, match="not implemented yet"):
+    with pytest.raises(Exception, match="Set 'hirise: hipipe:'"):
         reduce.run_stage(cfg)
 
 

@@ -1,0 +1,163 @@
+"""``reduce: reducer: hirise``: HiRISE H-band nights with hipipe.
+
+hipipe (https://gitlab.lam.fr/hirise/pipeline, MIT) is not part of SOTHIS: it is
+called, unmodified, from the checkout named in the config. Layout of one night:
+
+    <obs>/extr/hirise/raw/       links to the raw frames, ESO archive names
+    <obs>/extr/hirise/config/    copy of the hipipe config.yml
+    <obs>/extr/hirise/sky/       SkyCalc models (copied from ``sky``, else downloaded by hipipe)
+    <obs>/extr/hirise/products/  hipipe products; the final FITS file is in export/
+    <obs>/star.dat, <obs>/postavg_planet_spectrum_bgsub[_anti]_nomodel_0.dat
+
+Nothing is guessed. hipipe needs a hand-written config.yml that says which frame
+is star, companion or background, and the processed daily calibrations; both
+have to be given. Options (top-level ``hirise:`` section; ``{night}`` is
+replaced by the observation folder name):
+
+    hirise:
+      hipipe: ~/software/hipipe        # git checkout
+      commit: 79895c04                 # refuse to run with another version
+      python: ~/envs/hipipe/bin/python # default: SOTHIS's own Python
+      config: ~/hirise/{night}/config.yml
+      calib:  ~/hirise/{night}/calib   # folder that holds final/ (or calib/)
+      models: ~/Models/Spectra         # holds BT-NextGen/
+      sky:    ~/hirise/{night}/sky     # optional
+      parameters:                      # optional, hipipe ReductionParameters
+        extract_window_star: 60
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+from ...runner import StepFailed, require, run
+
+log = logging.getLogger("sothis")
+
+WORKER = Path(__file__).resolve().parent / "worker.py"
+REQUIRED = ("hipipe", "config", "calib", "models")
+KNOWN = {*REQUIRED, "commit", "python", "sky", "parameters"}
+
+
+def options(cfg) -> dict:
+    """The ``hirise:`` section of the config; StepFailed for unknown keys."""
+    opts = dict((cfg.extra or {}).get("hirise") or {})
+    unknown = sorted(set(opts) - KNOWN)
+    if unknown:
+        raise StepFailed(f"hirise: unknown option(s) {', '.join(unknown)}; known: {', '.join(sorted(KNOWN))}")
+    return opts
+
+
+def python_for(cfg) -> str:
+    """Python interpreter that has hipipe's dependencies (default: SOTHIS's own)."""
+    py = options(cfg).get("python")
+    return str(Path(py).expanduser()) if py else sys.executable
+
+
+def path_for(opts: dict, key: str, night: str) -> Path:
+    """The path option ``key`` for one night."""
+    if not opts.get(key):
+        raise StepFailed(f"Set 'hirise: {key}:' in the config (see docs/configuration.md)")
+    return Path(str(opts[key]).replace("{night}", night)).expanduser()
+
+
+def commit_of(hipipe: Path) -> str:
+    """Commit of the hipipe checkout; StepFailed if it is not a clean git checkout."""
+    def git(*args):
+        out = subprocess.run(["git", "-C", str(hipipe), *args], capture_output=True, text=True)
+        if out.returncode != 0:
+            raise StepFailed(f"{hipipe} is not a git checkout of hipipe: {out.stderr.strip()}")
+        return out.stdout.strip()
+    sha = git("rev-parse", "HEAD")
+    if git("status", "--porcelain", "--untracked-files=no", "--", "hipipe"):
+        raise StepFailed(f"The hipipe checkout {hipipe} has local changes; SOTHIS runs it unmodified only")
+    return sha
+
+
+def tools(cfg) -> dict[str, str | None]:
+    """What the reducer needs: hipipe importable in its Python, pandas in SOTHIS's (None if not)."""
+    pandas = importlib.util.find_spec("pandas")
+    found = {f"pandas in {sys.executable}": pandas.origin if pandas else None}
+    opts, py = options(cfg), python_for(cfg)
+    name = f"hipipe in {py}"
+    if not opts.get("hipipe"):
+        return {**found, name: None}
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import hipipe; print(hipipe.__file__)"
+    try:
+        out = subprocess.run([py, "-c", code, str(Path(opts["hipipe"]).expanduser())],
+                             capture_output=True, text=True, timeout=120,
+                             env={**os.environ, "MPLBACKEND": "Agg"})
+    except (OSError, subprocess.TimeoutExpired):
+        return {**found, name: None}
+    return {**found, name: out.stdout.strip().splitlines()[-1] if out.returncode == 0 else None}
+
+
+def frames_in(config: Path) -> list[str]:
+    """Raw frame names listed in a hipipe config.yml, in its order."""
+    files = yaml.safe_load(config.read_text())["files"]
+    names = []
+    for obj in ("star", "companion"):
+        for kind in ("object", "background"):
+            for f in ((files.get(obj) or {}).get(kind) or []):
+                names.append(f[0] if isinstance(f, list) else f)  # [name, offset] or name
+    return names
+
+
+def stage(source: Path, config: Path, work: Path) -> None:
+    """Link the frames listed in ``config`` into ``work/raw`` and copy the config next to them."""
+    raw = work / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    for old in raw.iterdir():
+        if not old.is_symlink():
+            raise StepFailed(f"{old} is not a link made by SOTHIS; move it away first")
+        old.unlink()
+    names = list(dict.fromkeys(frames_in(config)))  # a background may serve star and companion
+    missing = [n for n in names if not (source / n).exists()]
+    if missing:
+        raise StepFailed(f"{config} lists frames that are not in {source}: {', '.join(missing)}")
+    for n in names:
+        os.symlink((source / n).resolve(), raw / n)
+    (work / "config").mkdir(exist_ok=True)
+    shutil.copyfile(config, work / "config" / "config.yml")
+
+
+def reduce(cfg, obs, dirs, info) -> None:
+    """Reduce one night with hipipe and write star.dat and the planet spectra."""
+    opts, night = options(cfg), dirs.name
+    paths = {k: require(path_for(opts, k, night), f"Check 'hirise: {k}:' in the config.") for k in REQUIRED}
+    if not any((paths["calib"] / d).is_dir() for d in ("final", "calib")):
+        raise StepFailed(f"{paths['calib']} has no final/ or calib/ folder with the processed calibrations")
+    if importlib.util.find_spec("pandas") is None:
+        raise StepFailed(f"The hirise reducer needs pandas in {sys.executable} (pip install 'sothis[hirise]')")
+    sha = commit_of(paths["hipipe"])
+    wanted = str(opts.get("commit") or "")
+    if wanted and not sha.startswith(wanted):
+        raise StepFailed(f"hipipe is at {sha[:8]} but the config asks for {wanted} (git checkout {wanted})")
+    if obs.raw is None:
+        raise StepFailed(f"{night}: give 'raw:' (the ESO download) to reduce it")
+
+    work = dirs.extr / "hirise"
+    stage(require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive."), paths["config"], work)
+    if opts.get("sky"):
+        sky = require(path_for(opts, "sky", night), "Check 'hirise: sky:' in the config.")
+        shutil.copytree(sky, work / "sky", dirs_exist_ok=True)
+    log.info("   hipipe %s, calibrations %s", sha[:8], paths["calib"])
+    run([python_for(cfg), str(WORKER), "--hipipe", str(paths["hipipe"]), "--workdir", str(work),
+         "--calib", str(paths["calib"]), "--models", str(paths["models"]),
+         "--product-list", str(work / "product.txt"),
+         "--parameters", json.dumps(opts.get("parameters") or {})],
+        cwd=work, logfile=dirs.reduction_log,
+        env={"MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1"}, what="hipipe")
+    # converted in SOTHIS's own Python: the last digits depend on the numpy build
+    product = Path((work / "product.txt").read_text())
+    run([sys.executable, str(WORKER), "--product", str(product), "--outdir", str(dirs.root)],
+        cwd=work, logfile=dirs.reduction_log, what="hipipe product conversion")

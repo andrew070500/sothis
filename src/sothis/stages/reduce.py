@@ -9,8 +9,9 @@ restartable (markers in ``extr/.reduction_state``), so re-running
 ``sothis reduce`` resumes where it stopped unless ``reduce.clean`` is set.
 
 ``pycrires`` (K/H/J bands) runs pycrires and its own planet extraction in a
-separate Python (see :mod:`sothis.adapters.pycrires`). ``hirise`` (H band) is
-registered but not implemented yet. A new reducer is a subclass of
+separate Python (see :mod:`sothis.adapters.pycrires`). ``hirise`` (HiRISE H band)
+runs an unmodified hipipe checkout (see :mod:`sothis.adapters.hirise`); ``auto``
+never picks it, set ``reducer: hirise`` for the night. A new reducer is a subclass of
 :class:`Reducer` added to ``REDUCERS``; nothing else in SOTHIS changes.
 """
 
@@ -165,9 +166,22 @@ class PyCriresReducer(Reducer):
 
 
 class HiRISEReducer(Reducer):
-    """Placeholder for the HiRISE H-band reducer (not implemented)."""
+    """HiRISE H-band reduction with an unmodified hipipe (``hirise:`` config section)."""
+
     name = "hirise"
     bands = "HiRISE H band"
+    ready = True
+    makes_spectra = True
+
+    def tools(self):
+        """hipipe, importable in its Python."""
+        from ..adapters.hirise import reducer as impl
+        return impl.tools(self.cfg)
+
+    def reduce(self, obs: Observation, dirs: ObservationDirs, info: dict) -> None:
+        """Reduce one night with hipipe and write its spectra."""
+        from ..adapters.hirise import reducer as impl
+        impl.reduce(self.cfg, obs, dirs, info)
 
 
 class CriresLMReducer(Reducer):
