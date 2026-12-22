@@ -89,6 +89,11 @@ def run_hipipe(a: argparse.Namespace) -> Path:
     sys.path.insert(0, a.hipipe)
     import hipipe
     from hipipe.utils import ReductionParameters, process_target
+    try:  # the 2 s default is shorter than the ESO SkyCalc service often needs
+        from skycalc_ipy.core import ESOQueryBase
+        ESOQueryBase.REQUEST_TIMEOUT = 300
+    except ImportError:
+        pass
     params = ReductionParameters(**{"plot": False, "ForMoSA_outputs": False, **json.loads(a.parameters)})
     export = Path(a.workdir) / "export"
     before = {p: p.stat().st_mtime_ns for p in export.glob("*.fits")}
