@@ -71,7 +71,8 @@ def cmd_check(args) -> int:
         try:
             dirs, info = resolve(obs, layout)
             s = info.get("summary")
-            extra = f", {s.n_a} A + {s.n_b} B frames, DIT {s.dit}" if s else ""
+            extra = "" if not s else f", {s.n_frames} HiRISE frames" if s.hirise else \
+                f", {s.n_a} A + {s.n_b} B frames, DIT {s.dit}"
             try:
                 from .stages.reduce import reducer_for
 
@@ -124,10 +125,10 @@ def cmd_status(args) -> int:
         script = dirs.extr / "reduce_cals.sh"
         total = sum(1 for ln in script.read_text().splitlines() if ln.startswith("    finish_stage ")) \
             if script.exists() else 0
-        pstate = dirs.extr / ".pycrires_state"
-        if pstate.is_dir():  # pycrires nights: worker steps instead of reduce_cals.sh stages
-            done = len(list(pstate.glob("*.done")))
-            total = int((pstate / "total").read_text()) if (pstate / "total").exists() else 0
+        for pstate in (dirs.extr / ".pycrires_state", dirs.extr / ".hirise_state"):
+            if pstate.is_dir():  # pycrires, HiRISE nights: worker steps instead of reduce_cals.sh stages
+                done = len(list(pstate.glob("*.done")))
+                total = int((pstate / "total").read_text()) if (pstate / "total").exists() else 0
         stages = f"{done}/{total}" if total else str(done)
         rows = "yes" if dirs.all_rows.exists() else "-"
         print(f"{dirs.name:24} {stages:>9} {len(dirs.frame_differences()):>5} {len(dirs.spectra()):>8} {rows:>9}")

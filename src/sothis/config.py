@@ -53,7 +53,7 @@ class Observation:
 @dataclass
 class ReduceConfig:
     """The ``reduce:`` section: which reducer to use and its molecfit settings."""
-    reducer: str = "auto"  # auto (from the setting: L/M -> crires_lm, K/H/J/Y -> pycrires) | crires_lm | pycrires | hirise
+    reducer: str = "auto"  # auto (HiRISE frames -> hirise; else from the setting: L/M -> crires_lm, K/H/J/Y -> pycrires) | crires_lm | pycrires | hirise
     molecfit_backend: str = "auto"  # auto: patched native lib on macOS ARM, else podman container
     mf_wlc_max: float = 0.03  # MF_WLC_MAX, bound on molecfit wavelength coefficients
     gdas_profile: str = "auto"  # molecfit GDAS_PROFILE: auto (download, else monthly average) | none (monthly average)
@@ -320,12 +320,15 @@ class Config:
             ]
 
     # ------------------------------------------------------------------
-    def reducer_for(self, setting: str | None, obs: "Observation | None" = None) -> str:
+    def reducer_for(self, setting: str | None, obs: "Observation | None" = None, hirise: bool = False) -> str:
         """Reducer name for one night: its own ``reducer:``, else ``reduce.reducer``;
-        ``auto`` picks from the wavelength setting (L/M -> crires_lm, K/H/J/Y -> pycrires)."""
+        ``auto`` picks hirise for HiRISE frames, else from the wavelength setting
+        (L/M -> crires_lm, K/H/J/Y -> pycrires)."""
         name = (obs.reducer if obs is not None and obs.reducer else None) or self.reduce.reducer
         if name != "auto":
             return name
+        if hirise:
+            return "hirise"
         band = band_of(setting)
         if band == "LM":
             return "crires_lm"

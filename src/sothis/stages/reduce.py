@@ -10,8 +10,8 @@ restartable (markers in ``extr/.reduction_state``), so re-running
 
 ``pycrires`` (K/H/J bands) runs pycrires and its own planet extraction in a
 separate Python (see :mod:`sothis.adapters.pycrires`). ``hirise`` (HiRISE H band)
-runs an unmodified hipipe checkout (see :mod:`sothis.adapters.hirise`); ``auto``
-never picks it, set ``reducer: hirise`` for the night. A new reducer is a subclass of
+runs an unmodified hipipe checkout (see :mod:`sothis.adapters.hirise`). ``auto``
+picks one per night from the FITS headers. A new reducer is a subclass of
 :class:`Reducer` added to ``REDUCERS``; nothing else in SOTHIS changes.
 """
 
@@ -45,6 +45,10 @@ def resolve(obs: Observation, layout: ProjectLayout) -> tuple[ObservationDirs, d
         except ValueError as exc:
             raise StepFailed(str(exc)) from None
         summary = summarise_science(frames, obs.setting)
+        if name is None and summary.hirise and len(summary.nights) > 1:
+            raise StepFailed(
+                f"{obs.raw} holds HiRISE frames of several nights ({', '.join(summary.nights)}), e.g. backgrounds "
+                "taken on other nights. Set 'name: <date>_<setting>' for this observation.")
         name = name or summary.name
         info["setting"] = info["setting"] or summary.setting
         if info["exposure_time"] is None and summary.dit is not None:
@@ -205,10 +209,10 @@ class CriresLMReducer(Reducer):
 
 
 class AutoReducer(Reducer):
-    """``reduce: reducer: auto``: each night gets crires_lm (L/M) or pycrires (K/H/J/Y) from its setting."""
+    """``reduce: reducer: auto``: each night gets hirise (HiRISE frames), crires_lm (L/M) or pycrires (K/H/J/Y)."""
 
     name = "auto"
-    bands = "chosen per night from the setting"
+    bands = "chosen per night from the headers"
     ready = True
 
     def tools(self):
@@ -244,17 +248,34 @@ def get_reducer(cfg: Config, name: str | None = None) -> Reducer:
         ) from None
 
 
+def _is_hirise(obs: Observation, setting: str | None, info: dict | None, dirs: ObservationDirs | None) -> bool:
+    """True for a HiRISE night: from its frames, or for a night without raw from SOTHIS's own HiRISE folder."""
+    if not str(setting or "").upper().startswith("H"):
+        return False  # HiRISE observes in the H band only
+    summary = (info or {}).get("summary")
+    if summary is None and obs.raw is not None:
+        try:
+            summary = summarise_science(scan_raw(obs.raw), setting)
+        except (ValueError, OSError):
+            summary = None
+    if summary is not None:
+        return summary.hirise
+    return dirs is not None and (dirs.extr / "hirise").is_dir()
+
+
 def reducer_for(cfg: Config, obs: Observation, info: dict | None = None,
                 layout: ProjectLayout | None = None) -> Reducer:
     """The reducer for one night: its ``reducer:``, else ``reduce.reducer``, with ``auto``
-    chosen from the night's wavelength setting (L/M -> crires_lm, K/H/J/Y -> pycrires)."""
+    chosen from the night's headers (HiRISE -> hirise, else by setting: L/M -> crires_lm,
+    K/H/J/Y -> pycrires)."""
     setting = (info or {}).get("setting")
     if not setting:
         dirs, info = resolve(obs, layout or ProjectLayout(cfg.project))
         # nights given by folder name only: <date>_<setting>
         setting = info.get("setting") or (dirs.name.rsplit("_", 1)[-1] if "_" in dirs.name else None)
+    dirs = (layout or ProjectLayout(cfg.project)).observation(obs.name) if obs.name else None
     try:
-        return get_reducer(cfg, cfg.reducer_for(setting, obs))
+        return get_reducer(cfg, cfg.reducer_for(setting, obs, _is_hirise(obs, setting, info, dirs)))
     except ConfigError as exc:
         raise StepFailed(str(exc)) from None
 
@@ -279,8 +300,11 @@ def reduce_observation(cfg: Config, obs: Observation, layout: ProjectLayout) -> 
     log.info("== reduce %s with %s (setting %s)", dirs.name, reducer.name, info["setting"])
     if "summary" in info:
         s = info["summary"]
-        log.info("   target %s, %d A + %d B science frames, DIT %s s", s.target, s.n_a, s.n_b, s.dit)
-        if s.n_a != s.n_b:
+        if s.hirise:
+            log.info("   target %s, %d HiRISE frames (objects and backgrounds)", s.target, s.n_frames)
+        else:
+            log.info("   target %s, %d A + %d B science frames, DIT %s s", s.target, s.n_a, s.n_b, s.dit)
+        if s.n_a != s.n_b and not s.hirise:
             log.warning("   unequal A/B nod counts; the workflow drops the unmatched nod")
 
     reducer.reduce(obs, dirs, info)

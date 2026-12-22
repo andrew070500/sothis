@@ -7,7 +7,12 @@ called, unmodified, from the checkout named in the config. Layout of one night:
     <obs>/extr/hirise/config/    copy of the hipipe config.yml
     <obs>/extr/hirise/sky/       SkyCalc models (copied from ``sky``, else downloaded by hipipe)
     <obs>/extr/hirise/products/  hipipe products; the final FITS file is in export/
+    <obs>/extr/.hirise_state/    one marker per finished step, as for the other reducers
     <obs>/star.dat, <obs>/postavg_planet_spectrum_bgsub[_anti]_nomodel_0.dat
+
+Running again skips the finished steps, and resumes an interrupted night at the first
+unfinished one. If the inputs changed (hipipe version, config.yml, parameters, frames,
+calibrations, models), the night is reduced again from the start.
 
 Nothing is guessed. hipipe needs a hand-written config.yml that says which frame
 is star, companion or background, and the processed daily calibrations; both
@@ -29,6 +34,7 @@ replaced by the observation folder name):
 from __future__ import annotations
 
 import datetime
+import hashlib
 import importlib.util
 import json
 import logging
@@ -166,6 +172,19 @@ def check_positions(source: Path, config: Path) -> None:
                              "List only the backgrounds taken at the same position.")
 
 
+def inputs_of(sha: str, opts: dict, paths: dict, raw: Path) -> dict[str, str]:
+    """What a reduction depends on, as one short text per input, to notice changes between runs."""
+    def files(folder: Path, names=None) -> str:
+        found = [folder / n for n in names] if names is not None else sorted(folder.glob("**/*.fits"))
+        text = "".join(f"{f}:{f.stat().st_size}:{f.stat().st_mtime_ns};" for f in found)
+        return f"{folder} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
+    final = next(paths["calib"] / d for d in ("final", "calib") if (paths["calib"] / d).is_dir())
+    return {"hipipe version": sha, "config.yml": hashlib.sha256(paths["config"].read_bytes()).hexdigest(),
+            "parameters": json.dumps(opts.get("parameters") or {}, sort_keys=True),
+            "raw frames": files(raw, sorted(set(frames_in(paths["config"])))), "calibrations": files(final),
+            "models": str(paths["models"]), "sky": str(opts.get("sky") or "")}
+
+
 def reduce(cfg, obs, dirs, info) -> None:
     """Reduce one night with hipipe and write star.dat and the planet spectra."""
     opts, night = options(cfg), dirs.name
@@ -182,19 +201,40 @@ def reduce(cfg, obs, dirs, info) -> None:
         raise StepFailed(f"{night}: give 'raw:' (the ESO download) to reduce it")
 
     work = dirs.extr / "hirise"
-    stage(require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive."), paths["config"], work)
+    state = dirs.extr / ".hirise_state"
+    raw = require(obs.raw, "Set 'raw:' to the folder downloaded from the ESO archive.")
+    if cfg.reduce.clean:
+        for d in (state, work):  # only folders SOTHIS made
+            if d.exists():
+                log.info("Removing generated folder %s", d)
+                shutil.rmtree(d)
+    stage(raw, paths["config"], work)
     check_positions(obs.raw, paths["config"])
+    inputs, seen = inputs_of(sha, opts, paths, raw), state / "inputs.json"
+    if seen.exists():
+        old = json.loads(seen.read_text())
+        changed = [k for k in inputs if old.get(k) != inputs[k]]
+        if changed:
+            log.info("   changed since the last run: %s; reducing the night from the start", ", ".join(changed))
+            shutil.rmtree(state)
+    state.mkdir(parents=True, exist_ok=True)
+    seen.write_text(json.dumps(inputs, indent=1))
+    total = int((state / "total").read_text()) if (state / "total").exists() else 0
+    if total and len(list(state.glob("*.done"))) >= total and (dirs.root / "star.dat").exists():
+        log.info("   all %d steps already done, skipping (use --clean to redo)", total)
+        return
     if opts.get("sky"):
         sky = require(path_for(opts, "sky", night), "Check 'hirise: sky:' in the config.")
         shutil.copytree(sky, work / "sky", dirs_exist_ok=True)
     log.info("   hipipe %s, calibrations %s", sha[:8], paths["calib"])
     run([python_for(cfg), str(WORKER), "--hipipe", str(paths["hipipe"]), "--workdir", str(work),
          "--calib", str(paths["calib"]), "--models", str(paths["models"]),
-         "--product-list", str(work / "product.txt"),
+         "--product-list", str(work / "product.txt"), "--state", str(state),
          "--parameters", json.dumps(opts.get("parameters") or {})],
         cwd=work, logfile=dirs.reduction_log,
         env={"MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1"}, what="hipipe")
     # converted in SOTHIS's own Python: the last digits depend on the numpy build
     product = Path((work / "product.txt").read_text())
-    run([sys.executable, str(WORKER), "--product", str(product), "--outdir", str(dirs.root)],
+    run([sys.executable, str(WORKER), "--product", str(product), "--outdir", str(dirs.root),
+         "--state", str(state)],
         cwd=work, logfile=dirs.reduction_log, what="hipipe product conversion")

@@ -73,26 +73,44 @@ def test_commit_refuses_modified_checkout(tmp_path):
 
 
 FAKE_HIPIPE = """
+import enum, logging, shutil
+from pathlib import Path
+class ObjectType(enum.Enum):
+    Star = "star"
+    Companion = "companion"
 class Reduction:
-    def __init__(self, path, calib, models_path=None, log_level=None):
-        self.path = path
+    def __new__(cls, path, calib, models_path=None, log_level=None):
+        red = object.__new__(cls)
+        red.path, red.total, red._logger = Path(path), 0, logging.getLogger(str(path))
+        (red.path / "products").mkdir(exist_ok=True)
+        return red
+    def combine_data(self, kind, weight=1):
+        with open(self.path / "calls.txt", "a") as fh:
+            fh.write(kind.value + " ")
+        if kind is ObjectType.Companion and (self.path / "stop").exists():
+            raise RuntimeError("interrupted")
+        self.total += weight
+    def export_final_products(self):
+        out = self.path / "export"
+        out.mkdir(exist_ok=True)
+        (out / "total.txt").write_text(str(self.total))
+        shutil.copy(Path(__file__).parents[2] / "p.fits", out / "final.fits")
 """
 FAKE_UTILS = """
-import json, shutil
-from pathlib import Path
+import json
+from hipipe import ObjectType
 class ReductionParameters:
     def __init__(self, **kw):
         self.kw, self.log_level = kw, "info"
 def process_target(red, params):
-    out = Path(red.path) / "export"
-    out.mkdir(exist_ok=True)
-    (out / "params.json").write_text(json.dumps(params.kw))
-    shutil.copy(Path(__file__).parents[2] / "p.fits", out / "final.fits")
+    red.combine_data(ObjectType.Star, weight=params.kw["extract_window_star"])
+    red.combine_data(ObjectType.Companion)
+    red.export_final_products()
 """
 
 
-def test_reduce_end_to_end_with_stand_in_hipipe(tmp_path):
-    pytest.importorskip("pandas")
+def hirise_night(tmp_path):
+    """A stand-in hipipe checkout and one night: (config, observation, folders)."""
     from types import SimpleNamespace
     make_product(tmp_path / "p.fits")
     repo = tmp_path / "repo"
@@ -109,15 +127,100 @@ def test_reduce_end_to_end_with_stand_in_hipipe(tmp_path):
     opts = {"hipipe": str(repo), "config": str(tmp_path / "{night}/config.yml"),
             "calib": str(tmp_path / "{night}/calib"), "models": str(tmp_path / "models"),
             "parameters": {"extract_window_star": 60}}
-    cfg = SimpleNamespace(extra={"hirise": opts})
+    cfg = SimpleNamespace(extra={"hirise": opts}, reduce=SimpleNamespace(clean=False))
     root = tmp_path / "out"
     dirs = SimpleNamespace(name="n1", root=root, extr=root / "extr", reduction_log=root / "log.txt")
-    reducer.reduce(cfg, SimpleNamespace(raw=tmp_path / "eso"), dirs, {})
+    return cfg, SimpleNamespace(raw=tmp_path / "eso"), dirs
+
+
+def test_reduce_end_to_end_with_stand_in_hipipe(tmp_path):
+    pytest.importorskip("pandas")
+    cfg, obs, dirs = hirise_night(tmp_path)
+    root, work, state = dirs.root, dirs.extr / "hirise", dirs.extr / ".hirise_state"
+    reducer.reduce(cfg, obs, dirs, {})
     assert (root / "star.dat").exists() and (root / PLANET).exists() and (root / ANTI).exists()
-    assert '"extract_window_star": 60' in (root / "extr/hirise/export/params.json").read_text()
-    opts["commit"] = "0" * 8
+    assert (work / "export/total.txt").read_text() == "61"
+    assert sorted(p.name for p in state.glob("*.done")) == [
+        "00_read_frames.done", "01_combine_data_star.done", "02_combine_data_companion.done",
+        "03_export_final_products.done", "04_planet_spectra.done"]
+    assert (state / "total").read_text().strip() == "5" and not (state / "reduction.pkl").exists()
+    cfg.extra["hirise"]["commit"] = "0" * 8
     with pytest.raises(StepFailed, match="asks for 00000000"):
-        reducer.reduce(cfg, SimpleNamespace(raw=tmp_path / "eso"), dirs, {})
+        reducer.reduce(cfg, obs, dirs, {})
+
+
+def test_interrupted_night_resumes_and_changed_inputs_restart(tmp_path):
+    pytest.importorskip("pandas")
+    cfg, obs, dirs = hirise_night(tmp_path)
+    work, state = dirs.extr / "hirise", dirs.extr / ".hirise_state"
+    work.mkdir(parents=True)
+    (work / "stop").touch()
+    with pytest.raises(StepFailed, match="interrupted"):
+        reducer.reduce(cfg, obs, dirs, {})
+    assert len(list(state.glob("*.done"))) == 2
+    (work / "stop").unlink()
+    reducer.reduce(cfg, obs, dirs, {})
+    assert (work / "calls.txt").read_text().split() == ["star", "companion", "companion"]  # star not redone
+    assert (work / "export/total.txt").read_text() == "61"
+    reducer.reduce(cfg, obs, dirs, {})  # finished: nothing runs
+    assert len((work / "calls.txt").read_text().split()) == 3
+    cfg.extra["hirise"]["parameters"]["extract_window_star"] = 50
+    reducer.reduce(cfg, obs, dirs, {})
+    assert (work / "export/total.txt").read_text() == "51"
+    # a saved reduction that cannot be read: start again instead of failing
+    (state / "04_planet_spectra.done").unlink()
+    (state / "03_export_final_products.done").unlink()
+    (state / "reduction.pkl").write_bytes(b"cut short")
+    reducer.reduce(cfg, obs, dirs, {})
+    assert (work / "export/total.txt").read_text() == "51" and len(list(state.glob("*.done"))) == 5
+
+
+def raw_frame(folder, name, date, mode, setting="H1567"):
+    hdu = fits.PrimaryHDU()
+    for k, v in {"INSTRUME": "CRIRES", "OBJECT": "x", "DATE-OBS": date, "HIERARCH ESO DPR CATG": "SCIENCE",
+                 "HIERARCH ESO INS MODE": mode, "HIERARCH ESO INS WLEN ID": setting,
+                 "HIERARCH ESO DET SEQ1 DIT": 30.0}.items():
+        hdu.header[k] = v
+    folder.mkdir(exist_ok=True)
+    hdu.writeto(folder / name)
+
+
+def test_auto_recognises_hirise_frames(tmp_path, capsys):
+    from sothis.cli import main
+    from sothis.config import Config
+    from sothis.stages.reduce import reducer_for, resolve
+    from sothis.layout import ProjectLayout
+    raw_frame(tmp_path / "hi", "a.fits", "2024-10-25T05:38:35", "HIRISE")
+    raw_frame(tmp_path / "slit", "a.fits", "2024-10-26T05:38:35", "SPEC")
+    raw_frame(tmp_path / "pool", "a.fits", "2024-10-25T05:38:35", "HIRISE")
+    raw_frame(tmp_path / "pool", "b.fits", "2024-11-22T04:31:00", "HIRISE")
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump({
+        "target": {"name": "bet Pic", "planets": ["b"]}, "project": str(tmp_path / "proj"),
+        "observations": [{"raw": str(tmp_path / "hi")}, {"raw": str(tmp_path / "slit")},
+                         {"raw": str(tmp_path / "pool"), "name": "n", "setting": "H1567", "exposure_time": 1200},
+                         {"raw": str(tmp_path / "pool")}]}))
+    cfg = Config.load(path)
+    assert [reducer_for(cfg, o).name for o in cfg.observations[:3]] == ["hirise", "pycrires", "hirise"]
+    with pytest.raises(StepFailed, match="several nights.*2024-10-24, 2024-11-21"):
+        resolve(cfg.observations[3], ProjectLayout(cfg.project))
+    # status counts the HiRISE steps
+    state = tmp_path / "proj/2024-10-25_H1567/extr/.hirise_state"
+    state.mkdir(parents=True)
+    (state / "total").write_text("17\n")
+    (state / "00_read_frames.done").touch()
+    main(["status", str(path)])
+    assert "1/17" in next(x for x in capsys.readouterr().out.splitlines() if x.startswith("2024-10-25_H1567"))
+
+
+def test_progress_lines_of_hirise_steps(tmp_path):
+    from sothis.parallel import Progress
+    p = Progress("n", tmp_path)
+    p.start("reduce")
+    assert p.feed("[hirise 10:00:00] 2 of 17 steps done; next: combine_data_companion") is None
+    assert p.feed("[hirise 10:00:00] step 3/17: combine_data_companion") is None
+    assert p.feed("[hirise 10:00:09] done combine_data_companion in 9 s").startswith(
+        "hirise combine_data_companion (3/17)")
 
 
 PLANET = "postavg_planet_spectrum_bgsub_nomodel_0.dat"

@@ -20,7 +20,7 @@ observations:
   #   skip: true
 
 reduce:
-  reducer: auto            # auto: per night from the setting (L/M -> crires_lm, K/H/J -> pycrires) | crires_lm | pycrires | hirise (not yet)
+  reducer: auto            # auto: per night from the headers (L/M -> crires_lm, K/H/J -> pycrires, HiRISE -> hirise) | crires_lm | pycrires | hirise
   molecfit_backend: auto   # auto (patched native molecfit on macOS ARM, else podman container) | native-patched | container
   mf_wlc_max: 0.03         # bound on molecfit wavelength-solution coefficients (MF_WLC_MAX)
   gdas_profile: auto       # keep auto (download GDAS, monthly average if offline); none broke molecfit on Linux
@@ -34,7 +34,17 @@ reduce:
 #   python: ~/venvs/pycrires/bin/python   # only for a separate pycrires environment
 #   extraction: all_rows     # planets | all_rows | both; if unset, follows extract.extraction
 
-extract:                   # skipped for reducer: pycrires, which writes the spectra itself
+# Only for HiRISE nights (H band). hipipe is a separate checkout; {night} = observation folder
+# name. All options: docs/configuration.md.
+# hirise:
+#   hipipe: ~/software/hipipe             # git checkout, with its git-lfs files
+#   commit: 79895c04                      # refuse to run with another version
+#   python: ~/envs/hipipe/bin/python      # Python with hipipe's dependencies
+#   config: ~/hirise/{night}/config.yml   # hipipe's list of star, companion and background frames
+#   calib: ~/hirise/{night}/calib         # processed daily calibrations (holds final/)
+#   models: ~/Models/Spectra              # holds BT-NextGen/
+
+extract:                   # skipped for pycrires and HiRISE nights, whose reducers write the spectra
   script: PSF_subtraction_all_rows
   extraction: planets      # planets (optimal extraction at each planet + anti position) | all_rows (every slit row, for detection maps; the default) | both
   planets: [betapicb]      # whereistheplanet names; default: target name + planet letters

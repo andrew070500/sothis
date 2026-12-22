@@ -40,7 +40,7 @@ applied to each. `name` cannot be combined with a pattern.
 
 | key | default | meaning |
 |---|---|---|
-| `reducer` | `auto` | `auto` (per night from the setting: L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` (never chosen by `auto`) |
+| `reducer` | `auto` | `auto` (per night from the FITS headers: HiRISE frames -> `hirise`, else L/M -> `crires_lm`, K/H/J/Y -> `pycrires`), or one reducer for all nights: `crires_lm`, `pycrires`, `hirise` |
 | `molecfit_backend` | `auto` | `auto`, `native-patched`, `container`, `native`, `homebrew-clean`; see [installation.md](installation.md#3-patched-molecfit-telluriccorr) |
 | `mf_wlc_max` | `0.03` | bound on the molecfit wavelength coefficients, in half-chip widths |
 | `gdas_profile` | `auto` | molecfit `GDAS_PROFILE`: `auto` downloads the night's atmosphere profile (monthly average if offline); `none` asks for the monthly average. Keep `auto`: with the ESO molecfit 4.3 on Linux, `none` made the stellar fit fail (error 15) on nights that pass with `auto`, and `auto` already falls back to the monthly average when the download fails |
@@ -57,10 +57,29 @@ applied to each. `name` cannot be combined with a pattern.
 Other worker options and their defaults are in `DEFAULTS` in
 `src/sothis/adapters/pycrires/worker.py`.
 
-## `hirise` (only for `reducer: hirise`)
+## `hirise` (only for HiRISE nights)
 
-`auto` sends every H-band night to pycrires, so set `reducer: hirise` for the
-HiRISE nights. hipipe is run unmodified from your own checkout. `{night}` in a
+`auto` recognises HiRISE frames (`ESO INS MODE = HIRISE`) and sends them here. The
+rest of the config stays as for the other bands:
+
+```yaml
+observations:
+  - raw: ~/ESO/2024-11-28_HiRISE   # star, companion and background frames
+    name: 2024-11-28_H1567         # needed if raw holds backgrounds of other nights
+hirise:
+  hipipe: ~/software/hipipe
+  commit: 79895c04
+  python: ~/envs/hipipe/bin/python
+  config: ~/hirise/{night}/config.yml
+  calib: ~/hirise/{night}/calib
+  models: ~/Models/Spectra
+  parameters: {extract_window_star: 60, extract_window_comp: 60}
+analyse:
+  spectra: planets                 # HiRISE has no slit rows
+```
+
+HiRISE gives the spectrum of one planet and no slit rows, so analyse these nights with
+`spectra: planets`. hipipe is run unmodified from your own checkout. `{night}` in a
 path is replaced by the observation folder name.
 
 | key | default | meaning |
@@ -80,6 +99,11 @@ them. The companion agreed to 5e-6 on the night whose background list could be
 recovered (11 frames of that night), and to 0.1-0.2 sigma on 6 nights with a list of
 22 frames inferred from one of them. With only 2 background frames the difference
 was 0.7 sigma. Keep the list used for each reduction.
+
+Each hipipe step leaves a marker in `<night>/extr/.hirise_state/`: `sothis status`
+counts them and an interrupted night resumes at the first unfinished step. If the
+background list or another input changed, the night is reduced again from the start.
+Until the last step a copy of hipipe's data (about 1 GB) is kept there.
 
 Star backgrounds need care too. SOTHIS stops if they were taken at more positions
 than the star. Frames that contain light are not detected: on a night whose own

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from astropy.io import fits
@@ -15,6 +16,7 @@ KEY_NDIT = "HIERARCH ESO DET NDIT"
 KEY_NODPOS = "HIERARCH ESO SEQ NODPOS"
 KEY_CATG = "HIERARCH ESO DPR CATG"
 KEY_TYPE = "HIERARCH ESO DPR TYPE"
+KEY_MODE = "HIERARCH ESO INS MODE"  # HIRISE when CRIRES is fed by the HiRISE fibres
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class FrameInfo:
     ndit: int | None
     nodpos: str | None
     date_obs: str | None
+    mode: str | None = None
 
     @property
     def is_science(self) -> bool:
@@ -57,6 +60,7 @@ def read_frame(path: Path) -> FrameInfo:
         ndit=_num(h.get(KEY_NDIT), int),
         nodpos=(str(h[KEY_NODPOS]).strip() if KEY_NODPOS in h else None),
         date_obs=h.get("DATE-OBS"),
+        mode=(str(h[KEY_MODE]).strip().upper() if KEY_MODE in h else None),
     )
 
 
@@ -100,13 +104,19 @@ def night_of(date_obs: str) -> str:
 
 @dataclass(frozen=True)
 class ScienceSummary:
-    """What the science frames of one observation have in common: setting, target, night, DIT and A/B counts."""
+    """What the science frames of one observation have in common: setting, target, night, DIT and A/B counts.
+
+    ``nights``: every observing night (UT date of its evening) the frames come from.
+    """
     setting: str
     target: str
     night: str
     dit: float | None
     n_a: int
     n_b: int
+    hirise: bool = False
+    n_frames: int = 0
+    nights: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -130,6 +140,9 @@ def summarise_science(frames: list[FrameInfo], setting: str | None = None) -> Sc
     first = min((f.date_obs for f in sci if f.date_obs), default=None)
     if first is None:
         raise ValueError("Science frames have no DATE-OBS")
+    hirise = sum(f.mode == "HIRISE" for f in sci)
+    if 0 < hirise < len(sci):
+        raise ValueError(f"{hirise} of {len(sci)} science frames are HiRISE frames; put them in a folder of their own")
     return ScienceSummary(
         setting=str(chosen),
         target=targets.most_common(1)[0][0],
@@ -137,4 +150,8 @@ def summarise_science(frames: list[FrameInfo], setting: str | None = None) -> Sc
         dit=dits.most_common(1)[0][0],
         n_a=sum(f.nodpos == "A" for f in sci),
         n_b=sum(f.nodpos == "B" for f in sci),
+        hirise=hirise > 0,
+        n_frames=len(sci),
+        nights=tuple(sorted({str(datetime.fromisoformat(f.date_obs) - timedelta(hours=12))[:10]
+                             for f in sci if f.date_obs})),
     )

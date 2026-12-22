@@ -56,9 +56,9 @@ command again:
 ## Mixing bands
 
 One config can hold L/M and K/H/J nights together. With `reduce: reducer:
-auto` (the default) each night is reduced with `crires_lm` (L/M) or `pycrires`
-(K/H/J/Y), chosen from its setting; a night's own `reducer:` overrides that.
-`extract` skips the pycrires nights (pycrires extracts its own spectra).
+auto` (the default) each night is reduced with `crires_lm` (L/M), `pycrires`
+(K/H/J/Y) or `hirise` (HiRISE frames), chosen from its FITS headers; a night's own `reducer:` overrides that.
+`extract` skips the pycrires and HiRISE nights (their reducers write the spectra).
 Preprocessing is done per night; merge and CCF combine all nights, whatever
 their band, so the CCF models in `analyse.models` must cover all the
 wavelength ranges.
@@ -118,6 +118,12 @@ but different NDIT with a warning).
 **`pycrires`** (K/H/J). Runs pycrires in its own Python environment
 (`pycrires: python:` in the config). pycrires extracts the spectra itself, so
 `sothis extract` is skipped for this reducer.
+
+**`hirise`** (HiRISE H band). Runs an unmodified hipipe checkout in its own Python.
+You give the list of star, companion and background frames and the processed daily
+calibrations (see [configuration.md](configuration.md#hirise-only-for-hirise-nights)).
+It works in resumable steps like the other reducers and writes the planet and
+reference-fibre spectra itself, so `sothis extract` is skipped.
 
 ### 2. extract
 
