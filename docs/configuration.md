@@ -74,6 +74,13 @@ path is replaced by the observation folder name.
 | `sky` | | folder with SkyCalc files to reuse; hipipe downloads them if unset |
 | `parameters` | hipipe defaults | hipipe `ReductionParameters`, e.g. `extract_window_star: 60` |
 
+The companion background frames listed in `config` matter most for a faint
+companion. On one night compared with a reference product, the star agreed to
+about 3e-6 with any background set, while the typical difference of the companion
+went from 0.7 sigma with 2 background frames to 0.1 sigma with 22. The 22 frames
+were chosen to match that product, whose own list was not available. Keep the
+list used for each reduction.
+
 `..._nomodel_0.dat` is the planet and `..._anti_nomodel_0.dat` the REF0 fibre.
 H-band files made before SOTHIS have these two names the other way round.
 hipipe runs in `python`; its product is converted in SOTHIS's own Python, whose
