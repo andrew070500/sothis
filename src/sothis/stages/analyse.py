@@ -641,7 +641,7 @@ class Analysis:
         try:
             with _tee(self.logfile):
                 run_ccf_map(merged, model, dest, planet=planet, frame=frame, wip_name=self._wip_name(planet),
-                            show=self.a.show, **kwargs)
+                            show=self.a.show, force=force, **kwargs)
         except (OSError, ValueError, RuntimeError) as exc:
             raise StepFailed(f"ccf map {tag}: {exc} (row logs in {dest / 'logs'})") from exc
         if (dest / "detection_map.png").exists():

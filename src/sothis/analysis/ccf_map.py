@@ -151,36 +151,8 @@ def _source_fingerprint(path: Path) -> dict[str, Any]:
     }
 
 
-def find_existing_row_csvs(directory: Path) -> dict[str, Path]:
-    """Find and lightly validate row-input CSVs already present in a directory.
-
-    This is a fallback for row files created before the manifest was introduced.
-    Without a manifest, completeness and correspondence to the current source
-    cannot be proven; the caller reports that limitation to the user.
-    """
-    paths: dict[str, Path] = {}
-    for path in sorted(directory.glob("row_*.csv")):
-        row_id = path.stem.removeprefix("row_")
-        if not row_id:
-            continue
-        # Validate the header without loading the full row spectrum into memory.
-        try:
-            columns = pd.read_csv(path, nrows=0).columns
-        except Exception as exc:
-            raise ValueError(f"Could not read existing row CSV {path}: {exc}") from exc
-        if not any(str(column).endswith(".flux") for column in columns) or not any(
-            str(column).endswith(".wavelength") for column in columns
-        ):
-            raise ValueError(
-                f"Existing file {path} does not look like a row-input CSV "
-                "(expected '.wavelength' and '.flux' columns)."
-            )
-        paths[row_id] = path
-    return paths
-
-
 def get_or_create_row_csvs(
-    source_path: Path, destination: Path, *, label: str = "input"
+    source_path: Path, destination: Path, *, label: str = "input", force: bool = False
 ) -> tuple[dict[str, Path], list[Path], Path | None, bool]:
     """Reuse valid per-row CSVs, otherwise split the merged source table.
 
@@ -197,9 +169,9 @@ def get_or_create_row_csvs(
 
     A manifest records the source path, size, modification time, and row/file
     mapping. If a matching manifest exists and every listed file is present,
-    the source table is not read at all. Pre-existing files without a manifest
-    are also reused, as requested, but their provenance/completeness cannot be
-    verified automatically.
+    the source table is not read at all. The manifest is written last, so row
+    files without one are leftovers of an interrupted run: they are removed and
+    split again. ``force`` always splits again.
     """
     destination.mkdir(parents=True, exist_ok=True)
     manifest_path = destination / "_row_inputs_manifest.json"
@@ -215,7 +187,7 @@ def get_or_create_row_csvs(
             str(filename) for filename in manifest.get("rows", {}).values()
         }
 
-        if manifest.get("source") == fingerprint:
+        if not force and manifest.get("source") == fingerprint:
             recorded_rows = manifest.get("rows", {})
             recorded_paths = {
                 str(row_id): destination / str(filename)
@@ -229,19 +201,15 @@ def get_or_create_row_csvs(
                 return recorded_paths, [], manifest_path, True
 
         print(
-            f"Existing {label} row CSV manifest is missing, stale, or incomplete; "
-            "recreating row inputs from the source table."
+            f"Splitting the {label} rows again ("
+            + ("forced" if force else "the row CSV manifest is stale or incomplete") + ")."
         )
-    else:
-        existing_paths = find_existing_row_csvs(destination)
-        if existing_paths:
-            print(
-                f"Found {len(existing_paths)} existing {label} row CSVs in {destination}; "
-                "skipping splitting and reusing them. WARNING: there is no manifest, "
-                "so their completeness and match to the current source cannot be verified. "
-                "Remove these CSVs to force regeneration if you are unsure."
-            )
-            return existing_paths, [], None, True
+        manifest_path.unlink()  # written again only when every row is there
+    leftovers = [] if manifest_path.is_file() or previously_managed_filenames else sorted(destination.glob("row_*.csv"))
+    if leftovers:
+        print(f"Removing {len(leftovers)} {label} row CSVs left by an interrupted run in {destination}; splitting again.")
+        for path in leftovers:
+            path.unlink()
 
     source_table = read_table(source_path)
     row_paths = write_row_csvs(source_table, destination)
@@ -715,6 +683,7 @@ def run_ccf_map(
     pixel_scale_arcsec: float = PIXEL_SCALE_ARCSEC,
     center_row: int = 0,
     map_weights: str = "equal",
+    force: bool = False,
 ) -> Path:
     """Compute the per-row CCFs and the detection map; returns the output folder.
 
@@ -722,6 +691,7 @@ def run_ccf_map(
     only barycentric + systemic removed) means no planet-RV shift of the stellar
     spectrum and no min_rv skipping inside run_weighted_ccf.
     output_dir: default ``<input folder>/ccf_map`` (as the script).
+    force: split the merged table into rows again, even if row files of an earlier run are there.
     map_weights: "equal" (every observation counts equally, same weights in all rows)
     or "snr" (each row weights the observations by its own S/N squared, as the planet CCFs)
     or "sensitivity" (weight = response to a fake planet / noise^2, the same in all rows; takes twice as long)
@@ -764,7 +734,7 @@ def run_ccf_map(
     print(f"Model: {model_path}")
     print(f"Planet: {planet}; species: {species_name}; VMR: {vmr}; velocity frame: {frame}")
     row_csvs, created_row_csvs, row_manifest, _ = get_or_create_row_csvs(
-        input_path, row_input_dir, label="input"
+        input_path, row_input_dir, label="input", force=force
     )
     if not row_csvs:
         raise ValueError(f"No row CSVs are available in {row_input_dir}.")
@@ -931,6 +901,9 @@ def run_ccf_map(
             except OSError:
                 pass
 
+    if len(successful) < n:
+        done = {str(r["row"]) for r in successful}
+        print(f"WARNING: the map is INCOMPLETE, these rows failed: {sorted((r for r in row_csvs if r not in done), key=row_sort_key)}")
     print(f"Completed: {len(successful)}/{n} rows succeeded. Outputs are in: {output_dir}")
     return output_dir
 
