@@ -22,7 +22,22 @@ from .star_lines import C_KMS, MIN_ERROR, SMOOTH_PIXELS, pieces
 
 MIN_PIXELS = 400  # shorter pieces of spectrum are left out
 CLIP_SIGMA = 4  # pixels further off than this are left out
+TOO_SMALL = 0.2  # pixels with errors below this fraction of the night's median error are left out, see trusted_pixels
 MODEL_MARGIN = 0.0015  # relative wavelength margin of the model around a piece (450 km/s)
+
+
+def trusted_pixels(errors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Which pixels to use, per label (``<date>_<setting>_<number>``).
+
+    Some stretches of a night have flux and errors that are many times too small (2025-09-30_K2148 at
+    2002-2015 nm: 20-40 times). With weights of 1/error^2 they would outweigh all other nights, so pixels with an
+    error below ``TOO_SMALL`` times the median error of that night (same row) are left out.
+    """
+    nights: dict[str, list[np.ndarray]] = {}
+    for label, error in errors.items():
+        nights.setdefault(label.rsplit("_", 1)[0], []).append(error[np.isfinite(error) & (error > 0)])
+    limit = {night: TOO_SMALL * np.median(np.concatenate(e)) if sum(map(len, e)) else 0 for night, e in nights.items()}
+    return {label: np.isfinite(error) & (error > limit[label.rsplit("_", 1)[0]]) for label, error in errors.items()}
 
 
 def piece_sums(wave, flux, error, model_wave, model, velocities) -> np.ndarray:
@@ -65,11 +80,12 @@ def row_sums(spectra: pd.DataFrame, errors: dict[str, dict[str, pd.Series]], mod
     contrast = model["flux"] / model["stellar_flux"] if "stellar_flux" in model else model["flux.no_baseline"]
     model_wave, contrast = model["wavelength"].to_numpy(float), contrast.to_numpy(float)
     total = np.zeros((2, len(velocities)))
-    for label, err in errors.items():
+    pixel_errors = {label: np.asarray(err["error"], float) for label, err in errors.items()}
+    trusted = trusted_pixels(pixel_errors)
+    for label, error in pixel_errors.items():
         wave, flux = (spectra[f"{label}.{k}"].to_numpy(float) for k in ("wavelength", "flux"))
-        error = np.asarray(err["error"], float)
         smallest = 0 if "_K" in label else MIN_ERROR  # K-band errors are much smaller, above all close to the star
-        good = np.isfinite(wave) & np.isfinite(flux) & np.isfinite(error) & (error > smallest)
+        good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest)
         order = np.argsort(wave[good])
         wave, flux, error = (x[good][order] for x in (wave, flux, error))
         for a, b in pieces(wave):
