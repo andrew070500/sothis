@@ -7,13 +7,14 @@ Steps:
    wavelength gaps, crop each chunk by ``crop_nm`` at both ends, iteratively
    remove points more than ``std_treshold`` sigma off (broadened by ``peak_width``)
 3. drop spectra left with fewer than ``min_points`` points
-4. per spectrum: flux deviation, asymmetric-least-squares baseline,
+4. optionally subtract the star's leftover lines (see :mod:`sothis.analysis.star_lines`)
+5. per spectrum: flux deviation, asymmetric-least-squares baseline,
    baseline-subtracted flux
 
 Input: ``postavg_*.dat`` from the PSF subtraction / pycrires, space separated,
 planet files: 4 columns (wavelength, flux, error, wok) from the L/M PSF
 subtraction or 5 from pycrires (+ additional error); all-rows files
-(``*all_rows*``): 5 columns (+ rho_px). The file name decides which.
+(``*all_rows*``): 5 columns (+ rho_px), or 6 from pycrires (+ additional error). The file name decides which.
 Output: ``<name>_preprocessed.csv`` next to the input.
 """
 
@@ -47,15 +48,18 @@ def read_extracted(path: str | Path, all_rows: bool | None = None) -> tuple[pd.D
     ``all_rows`` defaults to "all_rows" in the file name: the column count alone
     can't tell, because pycrires planet files carry a 5th (error) column too.
     """
+    if all_rows is None:
+        all_rows = "all_rows" in Path(path).name
+    columns = ["wavelength", "flux", "error", "wok", "rho_px"]
+    if all_rows and pd.read_csv(path, sep=" ", header=None, nrows=1).shape[1] == 6:
+        columns.append("additional_error")
     spectrum = pd.read_csv(
         path,
-        names=["wavelength", "flux", "error", "wok", "rho_px"],
+        names=columns,
         dtype=np.float64,
         sep=" ",
         header=None,
     )
-    if all_rows is None:
-        all_rows = "all_rows" in Path(path).name
     if not all_rows:
         # single spectrum: exactly the column names (and output) of the original script
         spectrum.columns = ["wavelength", "flux", "error", "?", "additional_error"]
@@ -142,8 +146,13 @@ def preprocess_spectrum(
     opts: PreprocessOptions | None = None,
     telluric_mask: pd.DataFrame | None = None,
     label: str = "",
+    star: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> pd.DataFrame:
-    """Clean and baseline one extracted spectrum (all rows: every row on its own)."""
+    """Clean and baseline one extracted spectrum (all rows: every row on its own).
+
+    ``star`` = (wavelength, flux) of the star: its leftover lines are fitted to
+    and subtracted from every spectrum. None: no subtraction.
+    """
     opts = opts or PreprocessOptions()
     cleaned = spectrum[spectrum["flux"].notna()].copy(deep=True)
 
@@ -171,6 +180,11 @@ def preprocess_spectrum(
     if not clipped:
         raise RuntimeError(f"{label}: no spectrum survived the cleaning")
 
+    if star is not None:
+        from .star_lines import subtract_star_lines
+
+        clipped = subtract_star_lines(clipped, star)
+
     kept = sum(len(c) for c in clipped)
     log.info("%s: data loss %.1f%%, %d of %d spectra kept", label, 100 * (1 - kept / len(spectrum)),
              len(clipped), len(spectra))
@@ -188,6 +202,7 @@ def preprocess_file(
     opts: PreprocessOptions | None = None,
     star_folder: str | Path | None = None,
     cut_telluric: bool = False,
+    subtract_star: bool = False,
 ) -> Path:
     """Preprocess one postavg_*.dat in an observation folder <date>_<setting>; returns the csv path."""
     path = Path(path)
@@ -199,7 +214,14 @@ def preprocess_file(
         if star_folder is None:
             raise ValueError("cut_telluric needs star_folder")
         mask = read_telluric_mask(star_folder, path.parent.name)
-    result = preprocess_spectrum(spectrum, all_rows, opts, mask, label=f"{path.parent.name}/{path.name}")
+    star = None
+    if subtract_star:
+        from .star_lines import find_star, read_star
+
+        if star_folder is None:
+            raise ValueError("subtract_star needs star_folder")
+        star = read_star(find_star(star_folder, path.parent.name))
+    result = preprocess_spectrum(spectrum, all_rows, opts, mask, label=f"{path.parent.name}/{path.name}", star=star)
     out = output_path(path)
     result.to_csv(out, index=False)
     return out
@@ -214,12 +236,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--peak-width", type=int, default=d.peak_width)
     p.add_argument("--crop-nm", type=float, default=d.crop_nm)
     p.add_argument("--cut-telluric", action="store_true")
-    p.add_argument("--star-folder", help="folder with <date>_<setting>/ cleaned stellar spectra")
+    p.add_argument("--subtract-star-lines", action="store_true")
+    p.add_argument("--star-folder", help="folder with <date>_<setting>/ stellar spectra")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     opts = PreprocessOptions(std_treshold=a.std_treshold, peak_width=a.peak_width, crop_nm=a.crop_nm)
     for f in a.files:
-        log.info("wrote %s", preprocess_file(f, opts, a.star_folder, a.cut_telluric))
+        log.info("wrote %s", preprocess_file(f, opts, a.star_folder, a.cut_telluric, a.subtract_star_lines))
     return 0
 
 

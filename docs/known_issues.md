@@ -87,3 +87,18 @@ subtraction:
     python -m sothis.extraction.planet_side <project folder> --dry-run
     python -m sothis.extraction.planet_side <project folder>
     sothis analyse <config>.yaml --steps collect preprocess merge ccf plot --force
+
+## K band: fixed limit on the errors removed (2026-12-23)
+
+The CCF used to drop every K-band pixel with an error below 9e-6. Next to the
+star the pycrires errors are about 1e-6, so almost every pixel was dropped there
+and the few left made the star rows of the detection map very noisy (up to 80
+times on 2025-09-30_K2148). The K band now uses the scatter between the
+exposures (the "additional error") without a fixed limit; a pixel is never
+given less than half the median error of its 51 neighbours.
+
+All-rows files of the K band need the scatter as a sixth column. Files written
+before this date do not have it: the CCF then falls back to the pycrires errors.
+To add it, only the last step has to be redone (the reduction is kept):
+`--force all_rows_spectra` of the pycrires worker.
+Spectra without this column, such as 2024-10-21_K2166, keep their own errors.

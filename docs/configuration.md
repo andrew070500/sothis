@@ -133,6 +133,7 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | `spectra` | `auto` | `auto` (follow the extraction), `planets`, `all_rows`, `both` |
 | `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order |
 | `cut_tellurics` | `false` | locate telluric lines in the stellar spectrum and cut them in preprocess |
+| `subtract_star_lines` | `false` | fit the star's own lines (star and Earth's atmosphere) to every spectrum and subtract them in preprocess, before the CCF. Tested in the L and M bands only. Rerun preprocess, merge and ccf with `--force` after changing it |
 | `all_rows_frame` | `system` | velocity frame for all-rows spectra: `system` (barycentric + systemic only) or `planet` |
 | `all_rows_skip` | `[]` | nights (`2025-09-30_K2148`) or bands (`K`) left out of the all-rows map only; the planet CCFs keep them |
 | `models` | | list of CCF templates, each a csv path (or `{file: ...}`) or `{species: [...], vmr: [...]}` to build. Each planet uses only its own models: a file whose name ends in `_planet-<x>` (e.g. `_planet-b`, `_planet-betPicc`) or whose entry has `planet: bet Pic c` is used for that planet only; untagged files for every planet; species/VMR entries are built once per planet; `options: {radius: 1.2}` on an entry overrides `model_options` for it |
@@ -182,3 +183,4 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | `workers` | `SOTHIS_PROCESSES`, else all cores | all rows only: parallel processes |
 | `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
 | `center_row` | `0` | all rows only: row offset of the star |
+| `map_weights` | `equal` | all rows only: `equal` (every observation counts equally, each scaled by its noise, same weights in all rows), `snr` (each row weights the observations by its own S/N squared, which raises noise peaks too), `sensitivity` (observations that respond more to a fake planet count more; highest S/N for planet b, but also higher false peaks; takes twice as long) or `likelihood` (every pixel counts by its own noise and the nights are added; cleanest H2O map in the L and M bands, not tested for other molecules or bands; needs `all_rows_frame: system`). Rerun ccf with `--force` after changing it |

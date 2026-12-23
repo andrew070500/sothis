@@ -2,8 +2,8 @@
 
 Andrea Barone's K/H/J pipeline (2026), built on Tomas Stolker's pycrires
 (https://github.com/tomasstolker/pycrires), as resumable steps. It runs as a separate script so it can use whichever Python
-environment has pycrires installed (``pycrires: python:`` in the config); it
-imports nothing from SOTHIS.
+environment has pycrires installed (``pycrires: python:`` in the config); from
+SOTHIS it only loads the file ``extraction/planet_positions.py`` (numpy only).
 
     python worker.py --workdir <obs>/extr --outdir <obs> --date 2021-11-11 \
         --planets betapicb,betapicc --options '{"pwv": 1.0}'
@@ -56,7 +56,7 @@ DEFAULTS = {
     "pixel_scale": 0.056,         # arcsec / pixel along the slit
     "chunk_size": 100,            # wavelength chunk for the empirical PSF
     "n_psf_rows": 5,              # central rows used for the stellar PSF
-    "separations_mas": {},        # planet -> separation; skips whereistheplanet
+    "separations_mas": {},        # planet -> signed separation; skips the lookup
     "seed": 0,                    # whereistheplanet draws random orbit samples; fixed seed = same result every run
     "extraction": "planets",      # planets | all_rows | both
     "clean_calibs": False,        # pycrires clean_folder at the end (removes calib/ config/)
@@ -198,8 +198,25 @@ def enabled(name: str, o) -> bool:
 # ----------------------------------------------------------------------------
 # planet positions
 
+PLANET_POSITIONS = Path(__file__).resolve().parents[2] / "extraction" / "planet_positions.py"
+
+
+def known_separation(planet: str, day: str) -> float | None:
+    """Signed separation [mas] of a planet whereistheplanet does not know (beta Pic d), as in the L/M extraction; else None."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("planet_positions", PLANET_POSITIONS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.signed_separation(planet, day)
+
+
 def separations_px(ctx) -> list[float]:
-    """Planet separations along the slit [px] (from the config or whereistheplanet, seeded); saved to planet_separations.json."""
+    """Planet separations along the slit [px]; saved to planet_separations.json.
+
+    From the config, else planet_positions.py, else whereistheplanet (seeded).
+    Negative = on the other side of the star from beta Pic b.
+    """
     if "sep_px" in ctx:
         return ctx["sep_px"]
     o = ctx["o"]
@@ -210,6 +227,11 @@ def separations_px(ctx) -> list[float]:
         if planet.lower() in given:
             seps_mas.append(given[planet.lower()])
             say(f"{planet}: separation {seps_mas[-1]:.2f} mas (from config)")
+            continue
+        known = known_separation(planet, ctx["date"])
+        if known is not None:
+            seps_mas.append(known)
+            say(f"{planet}: separation {known:.2f} mas on {ctx['date']} (planet_positions.py)")
             continue
         if predict is None:
             if ctx["wip"]:
@@ -403,7 +425,8 @@ def write_all_rows(ctx) -> None:
     """One optimal extraction per slit row, same method as the planet extraction.
 
     Output, in the format PSF_subtraction_all_rows.py writes for L/M data: one
-    file, columns wave, flux/star, error/star, wok, rho_px. rho_px is the signed
+    file, columns wave, flux/star, error/star, wok, rho_px, scatter/star (scatter
+    between the exposures, the same "additional error" as in the planet files). rho_px is the signed
     offset of the row from the star, with the same sign as the planet
     separations (planet i sits at rho = +separation). The anti-spectrum of row
     +rho is the row at -rho, so wok is computed from that mirror row (0 when the
@@ -429,7 +452,8 @@ def write_all_rows(ctx) -> None:
         psfs.append(psf / psf.sum())
     fsum = np.zeros((len(row_ids), n_pix))
     wsum = np.zeros((len(row_ids), n_pix))
-    for f in files:
+    exposures = np.zeros((len(files), len(row_ids), n_pix), dtype=np.float32)
+    for j, f in enumerate(files):
         with fits.open(f, memmap=False) as hdu:
             spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
             err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
@@ -445,9 +469,11 @@ def write_all_rows(ctx) -> None:
             # weighted mean over exposures, accumulated (same formula as the planet spectra)
             fsum[:, sl] += fx * w
             wsum[:, sl] += w
+            exposures[j, :, sl] = fx
     with np.errstate(divide="ignore", invalid="ignore"):
         mean = fsum / wsum / s["spec"]
         err = np.where(wsum > 0, np.sqrt(1.0 / wsum), np.nan) / np.abs(s["spec"])
+        err2 = np.std(exposures, axis=0, dtype=float) / np.sqrt(2 * half + 1) / np.abs(s["spec"])  # as for the planets
     rho = centre - row_ids
     index = {float(r): k for k, r in enumerate(rho)}
     blocks = []
@@ -457,7 +483,7 @@ def write_all_rows(ctx) -> None:
         if m is not None:
             ok = ~np.isnan(mean[m])
             wok[ok] = _flags(mean[m][ok])
-        blocks.append(np.column_stack((s["wave"], mean[k], err[k], wok, np.full(n_pix, r))))
+        blocks.append(np.column_stack((s["wave"], mean[k], err[k], wok, np.full(n_pix, r), err2[k])))
     out = ctx["outdir"] / ALL_ROWS_FILE
     pd.DataFrame(np.vstack(blocks)).to_csv(out, index=False, header=False, sep=" ", na_rep="nan")
     say(f"wrote {out} ({len(rho)} rows, rho {rho.min():+g} .. {rho.max():+g} px)")
