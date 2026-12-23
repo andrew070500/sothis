@@ -29,9 +29,8 @@ MODEL_MARGIN = 0.0015  # relative wavelength margin of the model around a piece 
 def trusted_pixels(errors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     """Which pixels to use, per label (``<date>_<setting>_<number>``).
 
-    Some stretches of a night have flux and errors that are many times too small (2025-09-30_K2148 at
-    2002-2015 nm: 20-40 times). With weights of 1/error^2 they would outweigh all other nights, so pixels with an
-    error below ``TOO_SMALL`` times the median error of that night (same row) are left out.
+    Some stretches of a night have flux and errors that are many times too small. With weights of 1/error^2
+    they would outweigh all other nights, so pixels with an error below ``TOO_SMALL`` times the median error of that night (same row) are left out.
     """
     nights: dict[str, list[np.ndarray]] = {}
     for label, error in errors.items():

@@ -368,9 +368,8 @@ def systematics_removed(ctx, path: Path) -> tuple[np.ndarray, np.ndarray]:
     """SPEC and ERR (det, order, rows, columns) of one remove_systematics file, in the units of the star.
 
     pycrires remove_systematics(normalize=True) divides every row of every order by its scatter and does not
-    multiply it back, so the spectra it writes have no common flux scale: planet/star came out about 10 times too
-    small in 2025-09-30_K2148 and differed from night to night. The scatter is computed again here from the
-    remove_starlight file, the same way pycrires does it, and multiplied back (option ``restore_row_scale``).
+    multiply it back, so the spectra it writes have no common flux scale: planet/star came out too small and
+    differed from night to night. The scatter is computed again here from the remove_starlight file, the same way pycrires does it, and multiplied back (option ``restore_row_scale``).
     """
     from astropy.io import fits
 

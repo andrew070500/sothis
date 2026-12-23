@@ -61,7 +61,7 @@ def test_empty_row_and_planet_frame_are_refused(tmp_path):
 
 
 def test_stretch_with_far_too_small_errors_does_not_take_over():
-    """2025-09-30_K2148 at 2002-2015 nm: flux and errors 20-40 times too small outweighed all other nights."""
+    """A stretch with flux and errors many times too small must not outweigh all other nights."""
     import numpy as np
     import pandas as pd
 

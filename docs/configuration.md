@@ -90,12 +90,9 @@ path is replaced by the observation folder name.
 | `commit` | | refuse to run with another hipipe version |
 | `python` | SOTHIS's own | only if hipipe's dependencies are in another environment |
 
-The background frames listed in `config` matter most for a faint companion. On 7
-nights compared with reference products, the star agreed to about 4e-6 on all of
-them. The companion agreed to 5e-6 on the night whose background list could be
-recovered (11 frames of that night), and to 0.1-0.2 sigma on 6 nights with a list of
-22 frames inferred from one of them. With only 2 background frames the difference
-was 0.7 sigma. Keep the list used for each reduction.
+The background frames listed in `config` matter most for a faint companion: a
+different list, or only a few frames, changes its spectrum noticeably, while the
+star hardly changes. Keep the list used for each reduction.
 
 Each hipipe step leaves a marker in `<night>/extr/.hirise_state/`: `sothis status`
 counts them and an interrupted night resumes at the first unfinished step. If the
@@ -205,4 +202,4 @@ analyse:
 | `workers` | `SOTHIS_PROCESSES`, else all cores | all rows only: parallel processes |
 | `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
 | `center_row` | `0` | all rows only: row offset of the star |
-| `map_weights` | `equal` | all rows only: `equal` (every observation counts equally, each scaled by its noise, same weights in all rows), `snr` (each row weights the observations by its own S/N squared, which raises noise peaks too), `sensitivity` (observations that respond more to a fake planet count more; highest S/N for planet b, but also higher false peaks; takes twice as long) or `likelihood` (every pixel counts by its own noise and the nights are added; cleanest H2O map in the L and M bands, not tested for other molecules or bands; needs `all_rows_frame: system`). Rerun ccf with `--force` after changing it |
+| `map_weights` | `equal` | all rows only: `equal` (every observation counts equally, each scaled by its noise, same weights in all rows), `snr` (each row weights the observations by its own S/N squared, which raises noise peaks too), `sensitivity` (observations that respond more to a fake planet count more, which can also raise false peaks; takes twice as long) or `likelihood` (every pixel counts by its own noise and the nights are added; assumes the model has the same strength in every night; needs `all_rows_frame: system`). Rerun ccf with `--force` after changing it |
