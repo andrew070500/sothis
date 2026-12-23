@@ -38,7 +38,9 @@ from ._paths import ANALYSIS, SCRIPTS  # noqa: E402
 for _p in (SCRIPTS, ANALYSIS):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
-from weighted_ccf_refactored import run_weighted_ccf  # noqa: E402
+from weighted_ccf_refactored import compute_errors, peak_kms, run_weighted_ccf  # noqa: E402
+
+from sothis.config import MAP_WEIGHTS  # noqa: E402
 
 # Example: 2024-09-19_M4368_row10_1.flux.no_baseline
 _ROW_COLUMN_RE = re.compile(
@@ -267,6 +269,9 @@ def get_or_create_row_csvs(
     return row_paths, list(row_paths.values()), manifest_path, False
 
 
+FAKE_PLANET = 0.28  # strength of the fake planet, in units of the model (about that of beta Pic b)
+
+
 def _initialise_worker(
     model_path: str,
     planet: str,
@@ -281,6 +286,7 @@ def _initialise_worker(
     reference_weights_path: str | None,
     results_dir: str,
     frame: str = "planet",
+    map_weights: str = "equal",
 ) -> None:
     """Load large, read-only inputs once in each worker process."""
     global _WORKER
@@ -299,6 +305,7 @@ def _initialise_worker(
         "reference_weights": None,
         "results_dir": Path(results_dir),
         "frame": frame,
+        "map_weights": map_weights,
     }
 
     if reference_weights_path:
@@ -307,6 +314,29 @@ def _initialise_worker(
             index_col=0,
             sep=" ",
         )
+
+
+def _fake_planet_response(spectra: pd.DataFrame, w_dict: dict[str, Any], suffix: str) -> dict[str, float]:
+    """How much the CCF of each observation of one row rises when a fake planet is added at 0 km/s."""
+    model = _WORKER["model"]
+    contrast = model["flux"] / model["stellar_flux"] if "stellar_flux" in model else model["flux.no_baseline"]
+    with_planet = spectra.copy()
+    for column in spectra.columns:
+        if column.endswith(".flux"):
+            planet = FAKE_PLANET * np.interp(spectra[column.removesuffix("flux") + "wavelength"], model["wavelength"], contrast)
+            with_planet[column] = spectra[column] + planet
+            if column + ".no_baseline" in spectra:
+                with_planet[column + ".no_baseline"] = spectra[column + ".no_baseline"] + planet
+    fake = run_weighted_ccf(
+        spectra=with_planet, model=model, planet=_WORKER["planet"], species=_WORKER["species"], vmr=_WORKER["vmr"],
+        exotic_mol=_WORKER["exotic_mol"], model_path=_WORKER["model_path"], rv_min=_WORKER["rv_min"],
+        velocities=_WORKER["velocities"], err_weight=_WORKER["err_weight"], anti_snr=False,
+        subtract=_WORKER["subtract"], anti_spectra=None, reference_weights=_WORKER["reference_weights"],
+        frame=_WORKER["frame"],
+    )["w_dict"]
+    centre = np.abs(_WORKER["velocities"]) <= max(2, np.abs(_WORKER["velocities"]).min())
+    return {k.removesuffix(suffix): float(np.mean((np.asarray(fake[k], float) - np.asarray(v, float))[centre]))
+            for k, v in w_dict.items() if k.endswith(suffix) and k in fake}
 
 
 def _process_row(job: tuple[str, str, str | None, str]) -> dict[str, Any]:
@@ -320,6 +350,15 @@ def _process_row(job: tuple[str, str, str | None, str]) -> dict[str, Any]:
         with log_file.open("w", encoding="utf-8") as log:
             with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
                 spectra = pd.read_csv(row_path)
+                if _WORKER["map_weights"] == "likelihood":
+                    from sothis.analysis.likelihood_map import row_sums
+
+                    labels = [c.removesuffix(".flux") for c in spectra.columns if c.endswith(".flux")]
+                    # the S/N needs the mirror row, so it is worked out once all rows are done
+                    return {"row": row_id, "status": "ok", "velocity": _WORKER["velocities"],
+                            "sums": row_sums(spectra, compute_errors(spectra, labels), _WORKER["model"],
+                                             _WORKER["velocities"]),
+                            "result_path": str(result_path), "log_path": str(log_file), "error": ""}
                 anti_spectra = None
                 if _WORKER["anti_snr"] and not _WORKER["exotic_mol"]:
                     # When no distinct anti input was supplied, preserve the
@@ -357,9 +396,17 @@ def _process_row(job: tuple[str, str, str | None, str]) -> dict[str, Any]:
                 ccf_df.insert(0, "row", row_id)
                 ccf_df.to_csv(result_path, index=False)
 
+                w_dict, anti_w_dict = result["w_dict"], result.get("anti_w_dict") or {}
+                suffix = ".chunk_ccfs"
+                response = _fake_planet_response(spectra, w_dict, suffix) if _WORKER["map_weights"] == "sensitivity" else {}
                 return {
                     "row": row_id,
                     "status": "ok",
+                    "setting_ccfs": {k.removesuffix(suffix): np.asarray(v, float)
+                                     for k, v in w_dict.items() if k.endswith(suffix)},
+                    "anti_setting_ccfs": {k.removesuffix(suffix): np.asarray(v, float)
+                                          for k, v in anti_w_dict.items() if k.endswith(suffix)},
+                    "response": response,
                     "velocity": np.asarray(result["velocity"], dtype=float),
                     "ccf": np.asarray(result["ccf"], dtype=float),
                     "snr_curve": ccf_df["snr"].to_numpy(dtype=float),
@@ -390,6 +437,63 @@ def _process_row(job: tuple[str, str, str | None, str]) -> dict[str, Any]:
             "log_path": str(log_file),
             "error": f"{type(exc).__name__}: {exc}",
         }
+
+
+def combine_settings_equally(results: list[dict[str, Any]], anti_snr: bool, sensitivity: bool = False) -> dict[str, float]:
+    """Recombine the settings of every row with the SAME weights in all rows; returns the weights.
+
+    Each observation (date + setting) gets 1 / its noise, so all of them count
+    equally: the noise is the scatter of its CCF away from the peak, median over the
+    rows. Weights from a row's own S/N (``map_weights: snr``) favour, in every
+    row, the observations with the highest peak there, which raises noise peaks too.
+    With ``sensitivity`` (``map_weights: sensitivity``) the weight is response / noise^2 instead:
+    the response is how much a fake planet raises the CCF, median over the rows.
+    The results are updated in place; with a single observation nothing changes.
+    """
+    ok = [r for r in results if r["status"] == "ok" and len(r["setting_ccfs"]) > 1]
+    if not ok:
+        return {}
+    velocity = ok[0]["velocity"]
+    inside = np.abs(velocity) <= peak_kms
+    outside = np.abs(velocity) > peak_kms + 30
+    scatter: dict[str, list[float]] = {}
+    for r in ok:
+        for setting, ccf in r["setting_ccfs"].items():
+            s = ccf[outside].std()
+            if np.isfinite(s) and s > 0:
+                scatter.setdefault(setting, []).append(s)
+    weights = {setting: 1 / float(np.median(s)) for setting, s in scatter.items()}
+    if sensitivity:
+        response = {s: np.median([r["response"][s] for r in ok if np.isfinite(r["response"].get(s, np.nan))] or [0])
+                    for s in weights}
+        weights = {s: float(max(response[s], 0)) * w ** 2 for s, w in weights.items()}
+    total = sum(weights.values())
+    if not total > 0:
+        raise RuntimeError("map_weights: sensitivity: no observation responds to the fake planet")
+    weights = {setting: w / total for setting, w in sorted(weights.items())}
+
+    def combined(ccfs: dict[str, np.ndarray]) -> np.ndarray:
+        parts = [weights[s] * c for s, c in ccfs.items() if s in weights and np.isfinite(c).all()]
+        return np.sum(parts, axis=0) if parts else np.full(len(velocity), np.nan)
+
+    for r in ok:
+        ccf = combined(r["setting_ccfs"])
+        anti = combined(r["anti_setting_ccfs"]) if anti_snr else ccf
+        sigma = anti[outside].std()
+        peak = ccf[inside].max() if ccf[inside].max() > abs(ccf[inside].min()) else ccf[inside].min()
+        usable = np.isfinite(sigma) and sigma > 0
+        r["ccf"] = ccf
+        r["noise_sigma"] = sigma
+        r["snr_curve"] = ccf / sigma if usable else np.full(len(velocity), np.nan)
+        r["ccf_peak"] = peak
+        r["ccf_snr"] = peak / sigma if usable else np.nan
+        r["anti_ccf_snr"] = anti[inside].max() / sigma if usable and anti_snr else np.nan
+        table = pd.DataFrame({"row": r["row"], "velocity": velocity, "ccf": ccf})
+        if anti_snr:
+            table["anti_ccf"] = anti
+        table["snr"] = r["snr_curve"]
+        table.to_csv(r["result_path"], index=False)
+    return weights
 
 
 def cleanup_generated_csvs(paths: list[Path]) -> list[Path]:
@@ -610,6 +714,7 @@ def run_ccf_map(
     keep_csv: bool = False,
     pixel_scale_arcsec: float = PIXEL_SCALE_ARCSEC,
     center_row: int = 0,
+    map_weights: str = "equal",
 ) -> Path:
     """Compute the per-row CCFs and the detection map; returns the output folder.
 
@@ -617,12 +722,21 @@ def run_ccf_map(
     only barycentric + systemic removed) means no planet-RV shift of the stellar
     spectrum and no min_rv skipping inside run_weighted_ccf.
     output_dir: default ``<input folder>/ccf_map`` (as the script).
+    map_weights: "equal" (every observation counts equally, same weights in all rows)
+    or "snr" (each row weights the observations by its own S/N squared, as the planet CCFs)
+    or "sensitivity" (weight = response to a fake planet / noise^2, the same in all rows; takes twice as long)
+    or "likelihood" (every pixel counts by its own noise, see likelihood_map.py; system frame only;
+    err_weight and rv_min are not used, the noise is always the mirror row's).
     """
     input_path = Path(input_path)
     model_path = Path(model_path)
     subtract = list(subtract or [])
     if frame not in ("planet", "system"):
         raise ValueError(f"frame must be 'planet' or 'system', not {frame!r}")
+    if map_weights not in MAP_WEIGHTS:
+        raise ValueError(f"map_weights must be one of {', '.join(MAP_WEIGHTS)}, not {map_weights!r}")
+    if map_weights == "likelihood" and (frame != "system" or not anti_snr):
+        raise ValueError("map_weights: likelihood needs all_rows_frame: system and anti_SNR: true")
     if not input_path.is_file():
         raise FileNotFoundError(f"Input table not found: {input_path}")
     if not model_path.is_file():
@@ -705,16 +819,28 @@ def run_ccf_map(
             str(model_path), planet, species, vmr, exotic_mol, rv_min, velocities,
             err_weight, anti_snr, subtract,
             str(reference_weights_path) if reference_weights_path else None,
-            str(row_results_dir), frame,
+            str(row_results_dir), frame, map_weights,
         ),
     ) as pool:
         for completed, result in enumerate(pool.imap_unordered(_process_row, jobs), start=1):
             results.append(result)
             if result["status"] == "ok":
-                print(f"[{completed}/{len(jobs)}] row {result['row']}: S/N={result['ccf_snr']} (completed)")
+                note = f"S/N={result['ccf_snr']} " if map_weights == "snr" else ""
+                print(f"[{completed}/{len(jobs)}] row {result['row']}: {note}(completed)")
             else:
                 print(f"[{completed}/{len(jobs)}] row {result['row']}: FAILED - "
                       f"{result['error']} (log: {result['log_path']})")
+
+    if map_weights == "likelihood":
+        from sothis.analysis.likelihood_map import finish_rows
+
+        by_path = {path: row_id for row_id, path in row_csvs.items()}
+        finish_rows(results, {row_id: by_path[path] for row_id, path in anti_csvs.items()}, peak_kms)
+    if map_weights in ("equal", "sensitivity"):
+        weights = combine_settings_equally(results, anti_snr, map_weights == "sensitivity")
+        if weights:
+            print("Weights of the observations, the same in every row: "
+                  + ", ".join(f"{s} {w:.3f}" for s, w in weights.items()))
 
     results_by_row = {str(r["row"]): r for r in results}
     ordered_row_ids = sorted(row_csvs, key=row_sort_key)

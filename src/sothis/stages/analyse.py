@@ -234,7 +234,7 @@ class Analysis:
 
     # -- steps ----------------------------------------------------------
     def collect(self, force: bool) -> None:
-        """Link each observation's extracted spectra into ``spectra/<obs>/`` (and the star, with ``cut_tellurics``)."""
+        """Link each observation's extracted spectra into ``spectra/<obs>/`` (and the star, if a step needs it)."""
         for dirs in self._obs():
             out = self.spectra / dirs.name
             out.mkdir(parents=True, exist_ok=True)
@@ -245,7 +245,7 @@ class Analysis:
                         continue
                     dest.unlink()
                 os.symlink(dirs.root / name, dest)
-            if self.a.cut_tellurics:
+            if self.a.cut_tellurics or self.a.subtract_star_lines:
                 self._collect_star(dirs)
         log.info("== collect: %s -> %s", ", ".join(self.modes), self.spectra)
 
@@ -295,7 +295,9 @@ class Analysis:
                     continue
                 log.info("preprocess %s/%s", dirs.name, name)
                 try:
-                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics)
+                    if self.a.subtract_star_lines:
+                        self._collect_star(dirs)
+                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines)
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise StepFailed(f"preprocess {dirs.name}/{name}: {exc}") from exc
 
@@ -632,6 +634,7 @@ class Analysis:
             "anti_snr": bool(co.get("anti_SNR", True)),
             "pixel_scale_arcsec": float(co.get("pixel_scale_arcsec", 0.056)),
             "center_row": int(co.get("center_row", 0)),
+            "map_weights": str(co.get("map_weights", "equal")),
         }
         frame = self.frame_for(name)
         log.info("ccf map %s x %s (%s frame) -> %s", name, tag, frame, dest)

@@ -53,10 +53,17 @@ def night_table(parts, seed, setting="2024-10-23_H1567", noise=0.3):
     return pd.DataFrame(out)
 
 
-@pytest.mark.parametrize("setting", ["2024-10-23_H1567", "2022-12-23_L3262", "2021-11-11_K2166"])
-def test_night_ccf_is_the_pipeline_ccf(setting):
+@pytest.mark.parametrize("setting, scale", [("2024-10-23_H1567", 1), ("2022-12-23_L3262", 1), ("2021-11-11_K2166", 1),
+                                            ("2021-11-11_K2166", 2e-5), ("2022-12-23_L3262", 2e-5)])
+def test_night_ccf_is_the_pipeline_ccf(setting, scale):
+    """Also with errors of a few 1e-6, where L and M have a lower limit and K has none."""
     h2o = template(1)
     data = night_table([(2.0, h2o)], 3, setting)
+    rng = np.random.default_rng(5)
+    for lab in [c[:-5] for c in data if c.endswith(".flux")]:
+        data[f"{lab}.error"] *= scale * rng.uniform(0.2, 2, len(data))
+        if "K" in setting:
+            data[f"{lab}.additional_error"] = data[f"{lab}.error"] * rng.uniform(0.001, 2, len(data))
     labels = [c[:-5] for c in data if c.endswith(".flux")]
     with contextlib.redirect_stdout(io.StringIO()):
         errors, models = W.compute_errors(data, labels), W.contrast_models(h2o, labels, "bet Pic b")

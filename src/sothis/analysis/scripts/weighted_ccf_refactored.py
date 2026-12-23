@@ -37,12 +37,18 @@ def Parable(x, a, b, c):
     return a*x*x + b*x + c
 
 
+def scatter_floor(error, n_pixels=51, fraction=0.5):
+    """Scatter between a few exposures can be tiny by chance: never below half the median of the neighbouring pixels."""
+    return np.maximum(error, fraction * error.rolling(n_pixels, center=True, min_periods=1).median())
+
+
 def compute_errors(spectra, chunk_labels):
     """Collect the per-pixel error of every chunk.
 
     Returns ``{chunk_label: {'error': Series, 'wavelength': Series}}``. K-band
     chunks (except 2024-10-21_K2166) use the ``.additional_error`` column
-    where it exists (planet files), everything else the ``.error`` column.
+    where it exists (the scatter between the exposures, see :func:`scatter_floor`),
+    everything else the ``.error`` column.
     """
     errors = {}
 
@@ -50,8 +56,9 @@ def compute_errors(spectra, chunk_labels):
         for chunk_label in FancyIter(chunk_labels):
 
             if('K' in chunk_label and '2024-10-21_K2166' not in chunk_label
-               and f'{chunk_label}.additional_error' in spectra.columns): # pycrires all-rows files have no additional error
-                error = spectra[f'{chunk_label}.additional_error']
+               and f'{chunk_label}.additional_error' in spectra.columns
+               and spectra[f'{chunk_label}.additional_error'].notna().any()): # older pycrires all-rows files have no additional error
+                error = scatter_floor(spectra[f'{chunk_label}.additional_error'])
                 wavelength = spectra[f'{chunk_label}.wavelength']
             else:
                 error = spectra[f'{chunk_label}.error']
@@ -142,7 +149,8 @@ def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocitie
                      model_interp = np.interp(chunk[f'{chunk_label}.wavelength'], model['wavelength'], model['weight.smooth'])
 
                      if(WEIGHT):
-                         if("K" in chunk_label): error[error<9e-6] = np.nan
+                         # K: no fixed limit, it removed almost every pixel close to the star
+                         if("K" in chunk_label): error[~(error>0)] = np.nan
                          else: error[error<5e-6] = np.nan
                          weight = model_interp if "H" in chunk_label else (model_interp / error**2)
                          info_weights = np.nansum(model_mask_interp)

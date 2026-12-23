@@ -425,7 +425,8 @@ def write_all_rows(ctx) -> None:
     """One optimal extraction per slit row, same method as the planet extraction.
 
     Output, in the format PSF_subtraction_all_rows.py writes for L/M data: one
-    file, columns wave, flux/star, error/star, wok, rho_px. rho_px is the signed
+    file, columns wave, flux/star, error/star, wok, rho_px, scatter/star (scatter
+    between the exposures, the same "additional error" as in the planet files). rho_px is the signed
     offset of the row from the star, with the same sign as the planet
     separations (planet i sits at rho = +separation). The anti-spectrum of row
     +rho is the row at -rho, so wok is computed from that mirror row (0 when the
@@ -451,7 +452,8 @@ def write_all_rows(ctx) -> None:
         psfs.append(psf / psf.sum())
     fsum = np.zeros((len(row_ids), n_pix))
     wsum = np.zeros((len(row_ids), n_pix))
-    for f in files:
+    exposures = np.zeros((len(files), len(row_ids), n_pix), dtype=np.float32)
+    for j, f in enumerate(files):
         with fits.open(f, memmap=False) as hdu:
             spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
             err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
@@ -467,9 +469,11 @@ def write_all_rows(ctx) -> None:
             # weighted mean over exposures, accumulated (same formula as the planet spectra)
             fsum[:, sl] += fx * w
             wsum[:, sl] += w
+            exposures[j, :, sl] = fx
     with np.errstate(divide="ignore", invalid="ignore"):
         mean = fsum / wsum / s["spec"]
         err = np.where(wsum > 0, np.sqrt(1.0 / wsum), np.nan) / np.abs(s["spec"])
+        err2 = np.std(exposures, axis=0, dtype=float) / np.sqrt(2 * half + 1) / np.abs(s["spec"])  # as for the planets
     rho = centre - row_ids
     index = {float(r): k for k, r in enumerate(rho)}
     blocks = []
@@ -479,7 +483,7 @@ def write_all_rows(ctx) -> None:
         if m is not None:
             ok = ~np.isnan(mean[m])
             wok[ok] = _flags(mean[m][ok])
-        blocks.append(np.column_stack((s["wave"], mean[k], err[k], wok, np.full(n_pix, r))))
+        blocks.append(np.column_stack((s["wave"], mean[k], err[k], wok, np.full(n_pix, r), err2[k])))
     out = ctx["outdir"] / ALL_ROWS_FILE
     pd.DataFrame(np.vstack(blocks)).to_csv(out, index=False, header=False, sep=" ", na_rep="nan")
     say(f"wrote {out} ({len(rho)} rows, rho {rho.min():+g} .. {rho.max():+g} px)")

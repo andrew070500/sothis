@@ -76,7 +76,8 @@ class NightCCF:
         weight = np.interp(wave, tw, tpl["weight.smooth"])
         if err_weight and "H" not in label:
             error = np.interp(wave, err_wave, err)
-            error[error < (9e-6 if "K" in label else 5e-6)] = np.nan
+            # same limits as compute_ccfs: none in K, where the errors are the scatter between exposures
+            error[~(error > 0) if "K" in label else error < 5e-6] = np.nan
             weight = weight / error**2
         margin = np.round(self.v.max() / C_KMS * tw.max()) + 1
         keep = (np.asarray(ccf_mask(data[f"{label}.flux"] - flux.mean())) & np.isfinite(weight)
