@@ -33,6 +33,7 @@ import multiprocessing as mp
 import sys
 import argparse
 from whereistheplanet.whereistheplanet.whereistheplanet import predict_planet
+from planet_positions import signed_separation
 from functools import partial
 from astropy.time import Time
 from tqdm import tqdm
@@ -41,6 +42,11 @@ warnings.filterwarnings(category=UserWarning, action="ignore")
 
 # 'all' extraction mode only
 EDGE_MARGIN_PX = 1.0 # Margin (px) kept between an extraction window and the edge of the slit
+# Star position along an order
+MIN_CENTRE_CLIP_PX = 0.5 # Centres closer than this to the median are never clipped
+MAX_CENTRE_CLIP_PX = 2.0 # ... and those farther than this always are (the real drift along an order is a few tenths of px)
+PEAK_SEARCH_PX = 3.0 # The peak of the centred stellar PSF is searched within this distance from rho = 0
+MIN_CENTRE_FRACTION = 0.7 # Below this fraction of good centres the median position is used
 EDGE_PERCENTILE = 0.5 # The slit edges are taken as the 0.5 / 99.5 percentiles of rho (robust against stray edge pixels)
 
 
@@ -239,6 +245,50 @@ def compute_wok(ws_anti):
     )
 
 
+def weighted_mean(fvals, evals):
+    """Inverse-variance mean over frames and its error, for one wavelength bin.
+
+    Frames without data in this bin (NaN, or the 1e6 error of an empty bin) are
+    left out, so one failed frame does not blank the bin. Returns (nan, 1e6) if
+    no frame has data.
+    """
+    good = np.isfinite(fvals) & np.isfinite(evals) & (evals > 0) & (evals < 1e5)
+    if not np.any(good):
+        return np.nan, 1e6
+    weights = 1.0 / evals[good]**2
+    return np.sum(fvals[good] * weights) / np.sum(weights), np.sqrt(1.0 / np.sum(weights))
+
+
+def fit_star_position(psf_maxs):
+    """Cubic fit of the star position along one order, robust against failed Gaussian fits.
+
+    psf_maxs: one row per wavelength chunk (wavelength, centre [px], variance of the centre, amplitude).
+    When the star is faint some Gaussians lock onto noise spikes, far from the star and with a tiny
+    variance. Only the centres close to the median are used, no point can have more than a few times the
+    typical weight, and if too few centres agree the median position is used for the whole order.
+    Returns the cubic coefficients (None if there is nothing to fit) and the rows used.
+    """
+    good = np.isfinite(psf_maxs[:, 1:3]).all(axis=1) & (psf_maxs[:, 2] > 0) if len(psf_maxs) else []
+    psf_maxs = psf_maxs[good] if len(psf_maxs) else psf_maxs
+    if len(psf_maxs) < 5:
+        return None, psf_maxs
+    centre = np.median(psf_maxs[:, 1])
+    dev = np.abs(psf_maxs[:, 1] - centre)
+    near = dev < np.clip(10 * 1.4826 * np.median(dev), MIN_CENTRE_CLIP_PX, MAX_CENTRE_CLIP_PX)
+    constant = np.array([0.0, 0.0, 0.0, centre])
+    if np.sum(near) < 5 or np.mean(near) < MIN_CENTRE_FRACTION:
+        return constant, psf_maxs[near] if np.any(near) else psf_maxs
+    used = psf_maxs[near]
+    sigma = np.maximum(used[:, 2], 0.2 * np.median(used[:, 2]))
+    try:
+        popt, _ = curve_fit(Cubic, used[:, 0], used[:, 1], sigma=sigma)
+    except RuntimeError:
+        return constant, used
+    if np.max(np.abs(Cubic(used[:, 0], *popt) - centre)) > MAX_CENTRE_CLIP_PX:
+        return constant, used
+    return popt, used
+
+
 def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all_rows=False):
     """PSF-subtract one A-B frame and extract the planet (or every row's) spectrum.
 
@@ -383,13 +433,11 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
 
             # deriving the shif as a function of the wavelength
             psf_maxs = np.array(psf_maxs)
-            mask = (np.abs(psf_maxs[:,1] - np.median(psf_maxs[:,1])) < 5*np.std(psf_maxs[:,1])) # clipping outsiders
-            psf_maxs = psf_maxs[mask]
-            xs = np.linspace(psf_maxs[0,0], psf_maxs[-1,0], 1000)
-            try: popt, pcov = curve_fit(Cubic, psf_maxs[:,0], psf_maxs[:,1], sigma=psf_maxs[:,2])
-            except RuntimeError:
+            popt, psf_maxs = fit_star_position(psf_maxs)
+            if popt is None:
                 print("[WARNING]: Impossible to fit cubic function to PSFs")
                 continue
+            xs = np.linspace(psf_maxs[0,0], psf_maxs[-1,0], 1000)
 
             if(plot):
                 # saving all the images in a movie
@@ -413,14 +461,15 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
                 plt.savefig(path, format='png')
                 plt.close()
 
+            # Peak of the stellar PSF. The spline is only valid inside the slit, so it is evaluated at the original
+            # positions (rfe is a view of xyrfeln: after the shift below they could lie outside the fitted range)
+            starmax = np.max(psf_spline(rfe[:,0]))
+
             # applying the corrections
             psf_center_rho = Cubic(xyrfeln[:,5], *popt)
             xyrfeln[:,2] -= psf_center_rho
 
             # Re-normalize the stellar PSF to peak at 1
-            tmprho = rfe[:,0]
-            tmpeval = psf_spline(tmprho)
-            starmax = np.max(tmpeval)
             xyrfeln[:,3] = xyrfeln[:,3]/starmax
             xyrfeln[:,4] = xyrfeln[:,4]/starmax
 
@@ -482,7 +531,9 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
 
 
                        
-            xs_dense = np.linspace(short_arr[0,0], short_arr[-1,0], 2000)
+            # The star has been centred at rho = 0 above: its peak is searched there only. Over the whole slit, a noise
+            # spike at the edge could be taken for a faint star, and the PSF would then be extrapolated outside the slit
+            xs_dense = np.linspace(max(short_arr[0,0], -PEAK_SEARCH_PX), min(short_arr[-1,0], PEAK_SEARCH_PX), 2000)
             tmpeval = psf_spline_1d(xs_dense) 
             max1d = tmpeval.max() 
             psfcenter1d = xs_dense[tmpeval.argmax()]
@@ -733,8 +784,10 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
         pl_sep = []
         pl_sep_px = np.zeros(len(planets))
         for i,planet in enumerate(planets):
-            params = predict_planet(planet, date)
-            pl_sep.append(float(params[2][0]/1000))
+            sep_mas = signed_separation(planet, date.strftime('%Y-%m-%d')) # planets whereistheplanet does not know
+            if sep_mas is None: sep_mas = predict_planet(planet, date)[2][0]
+            else: print(f'{planet}: {sep_mas:+.1f} mas from published astrometry (negative: side opposite to planet b)')
+            pl_sep.append(float(sep_mas/1000))
             pl_sep_px[i] = np.array(pl_sep[i])/pix_scale
 
     print("======================================================================================")
@@ -800,27 +853,9 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
 
 
         for kpx in range(ntot):
-            fvals = all_spec_lib[:, kpx]
-            evals = all_err_lib[:, kpx]
-            good = (
-                np.isfinite(fvals)
-                & np.isfinite(evals)
-                & (evals > 0)
-                & (evals < 1e5)
-            )
-            if np.any(good):
-                weights = 1.0 / evals[good]**2
-                ws_spec[kpx] = (np.sum(fvals[good] * weights) / np.sum(weights))
-                ws_err[kpx] = np.sqrt(1.0 / np.sum(weights))
-            else:
-                ws_spec[kpx] = np.nan
-                ws_err[kpx] = 1e6
-
+            ws_spec[kpx], ws_err[kpx] = weighted_mean(all_spec_lib[:, kpx], all_err_lib[:, kpx])
             if not all_rows:
-                fvals = all_anti_lib[:,kpx]
-                evals = all_e_anti_lib[:,kpx]
-                ws_anti[kpx] = np.sum(np.divide(fvals,np.multiply(evals,evals)))/np.sum(1/np.multiply(evals,evals))
-                ws_e_anti[kpx] = np.sqrt(1/np.sum(1/np.multiply(evals,evals)))
+                ws_anti[kpx], ws_e_anti[kpx] = weighted_mean(all_anti_lib[:, kpx], all_e_anti_lib[:, kpx])
 
         if all_rows:
             ws_rows[float(pl_sep_px[i_pl])] = (ws_spec, ws_err) # wok is computed below, once all the rows are known (it needs the mirror row)
