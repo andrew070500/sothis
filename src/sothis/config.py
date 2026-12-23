@@ -101,6 +101,16 @@ class ModelSpec:
 
 
 @dataclass
+class SubtractConfig:
+    """``analyse.subtract``: remove a molecule from the planet spectra before the CCF."""
+    # species of an 'analyse.models' entry (H2O, or H2O-CO for a mixed one), or a model csv
+    models: list[str | Path] = field(default_factory=list)
+    nights: list[str] = field(default_factory=list)  # night names or band letters; empty = all
+    min_snr: float = 5.0  # nights where the template is detected below this are left as they are
+    factors: dict[str, float] = field(default_factory=dict)  # fixed factor per night; the others are solved
+
+
+@dataclass
 class AnalyseConfig:
     """The ``analyse:`` section: which spectra to analyse, models, and options passed to each analysis step."""
     # auto: follow the extraction setting (extract.extraction, or the pycrires one)
@@ -115,12 +125,41 @@ class AnalyseConfig:
     # nights (name) or bands (letter, e.g. K) left out of the all-rows map only
     all_rows_skip: list[str] = field(default_factory=list)
     models: list[ModelSpec] = field(default_factory=list)
+    subtract: SubtractConfig | None = None
     model_options: dict[str, Any] = field(default_factory=dict)
     preprocess_options: dict[str, Any] = field(default_factory=dict)
     merge_options: dict[str, Any] = field(default_factory=dict)
     ccf_options: dict[str, Any] = field(default_factory=dict)
     show: bool = False
     notes: list[str] = field(default_factory=list)  # messages about old keys
+
+
+def _subtract_section(value: Any, base: Path) -> SubtractConfig | None:
+    """Parse ``analyse.subtract``: a name, a list of names, or a mapping with ``models:`` and options."""
+    if not value:
+        return None
+    if isinstance(value, (str, list)):
+        value = {"models": value}
+    if not isinstance(value, dict) or set(value) - set(SubtractConfig.__dataclass_fields__):
+        raise ConfigError("analyse.subtract: give a list such as [H2O], or a mapping with "
+                          f"{list(SubtractConfig.__dataclass_fields__)}")
+
+    def names(key: str) -> list[str]:
+        """``value[key]`` as a list of strings."""
+        v = value.get(key) or []
+        return [str(x) for x in ([v] if isinstance(v, str) else v)]
+
+    models = [_path(m, base) if m.endswith(".csv") else m for m in names("models")]
+    if not models:
+        raise ConfigError("analyse.subtract: 'models:' is empty")
+    try:
+        factors = {str(k): float(v) for k, v in (value.get("factors") or {}).items()}
+        min_snr = float(value.get("min_snr", SubtractConfig.min_snr))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ConfigError("analyse.subtract: 'factors' is {night: number} and 'min_snr' a number") from exc
+    if factors and len(models) > 1:
+        raise ConfigError("analyse.subtract: 'factors' can only be given with a single model")
+    return SubtractConfig(models=models, nights=names("nights"), min_snr=min_snr, factors=factors)
 
 
 def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
@@ -199,6 +238,7 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         all_rows_frame=frame,
         all_rows_skip=[str(x) for x in (data.get("all_rows_skip") or [])],
         models=models,
+        subtract=_subtract_section(data.get("subtract"), base),
         model_options=model_options,
         preprocess_options=options("preprocess_options", PREPROCESS_OPTIONS),
         merge_options=options("merge_options", MERGE_OPTIONS),

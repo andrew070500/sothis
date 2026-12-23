@@ -136,11 +136,33 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | `all_rows_frame` | `system` | velocity frame for all-rows spectra: `system` (barycentric + systemic only) or `planet` |
 | `all_rows_skip` | `[]` | nights (`2025-09-30_K2148`) or bands (`K`) left out of the all-rows map only; the planet CCFs keep them |
 | `models` | | list of CCF templates, each a csv path (or `{file: ...}`) or `{species: [...], vmr: [...]}` to build. Each planet uses only its own models: a file whose name ends in `_planet-<x>` (e.g. `_planet-b`, `_planet-betPicc`) or whose entry has `planet: bet Pic c` is used for that planet only; untagged files for every planet; species/VMR entries are built once per planet; `options: {radius: 1.2}` on an entry overrides `model_options` for it |
+| `subtract` | | molecule(s) to remove from the planet spectra before the CCF (below) |
 | `model_options` | | options for building models (below) |
 | `preprocess_options` | | options for preprocess (below) |
 | `merge_options` | | options for merge (below) |
 | `ccf_options` | | options for the CCF (below) |
 | `show` | `false` | open plots interactively |
+
+### `subtract`
+
+`subtract: [H2O]` removes water from the planet spectra and then cross-correlates
+every entry of `models` with the result. The long form has more options:
+
+```yaml
+analyse:
+  models: [<H2O csv>, <CH4 csv>, <NH3 csv>]
+  subtract:
+    models: [H2O]      # species of a 'models' entry, or a csv path
+    nights: [H]        # band letters or night names; default all
+    min_snr: 5
+```
+
+| key | default | meaning |
+|---|---|---|
+| `models` | required | templates to subtract: the species of an entry in `analyse.models` (`H2O`, or `H2O-CO` for a mixed one) or a model csv, e.g. a retrieval's best fit without the molecule you look for. The file name must contain `species-<X>` and `vmr-<Y>`, and the model needs a stellar flux column (`star_file`) |
+| `nights` | all | band letters (`H`) or night names to subtract it from |
+| `min_snr` | `5` | nights where the template is detected below this S/N are left as they are |
+| `factors` | solved | `{<night>: <number>}`: use this factor instead of solving it (single template only) |
 
 ### `model_options` (petitRADTRANS models)
 

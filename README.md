@@ -43,7 +43,7 @@ Each step can also run alone and only for some nights:
 ```bash
 sothis reduce  betapic.yaml --only 2022-04-05_M4368
 sothis extract betapic.yaml --force
-sothis analyse betapic.yaml --steps merge ccf    # steps: collect tellurics preprocess merge model ccf plot
+sothis analyse betapic.yaml --steps merge ccf    # steps: collect tellurics preprocess merge model subtract ccf plot
 ```
 
 Re-running a command resumes it: the reduction script restarts at its last

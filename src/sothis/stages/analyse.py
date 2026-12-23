@@ -9,6 +9,8 @@ Every step works on both kinds of extraction (planet spectra and all rows):
                 in the planet's rest frame, all rows by default only corrected for
                 the barycentric + systemic velocity (blind search)
     model       create_model_prt.py (petitRADTRANS), unless a model file is given
+    subtract    sothis.analysis.subtract: remove a molecule from the planet spectra
+                (only with analyse.subtract)
     ccf         planets:  weighted_ccf_refactored.py  -> results/<spectrum>_<species>_<vmr>.ccf
                 all_rows: sothis.analysis.ccf_map      -> results/ccf_map_<planet>_<species>_<vmr>/
     plot        sothis.analysis.plot on every planet CCF -> plots/<ccf name>.png
@@ -21,6 +23,7 @@ defaults are used. Files SOTHIS writes:
     spectra/<obs>/<name>_preprocessed.csv
     spectra/<name>_preprocessed_allspectra.parquet merged over observations
     spectra/<name>_preprocessed_allspectra.csv     planets only (the CCF reads csv)
+    spectra/minus-<X>/<same name>.csv              planets with molecule X subtracted
     models/prt-flux_*.csv
 """
 
@@ -44,7 +47,7 @@ from .reduce import get_reducer, reducer_for, resolve
 log = logging.getLogger("sothis")
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "analysis" / "scripts"
-STEPS = ("collect", "tellurics", "preprocess", "merge", "model", "ccf", "plot")
+STEPS = ("collect", "tellurics", "preprocess", "merge", "model", "subtract", "ccf", "plot")
 
 PLANET_GLOB = "postavg_planet_spectrum_bgsub_nomodel_*.dat"
 ALL_ROWS = ObservationDirs.ALL_ROWS
@@ -403,6 +406,141 @@ class Analysis:
                     log.warning("model %s has no _planet-<x> tag: used for every planet "
                                 "(add 'planet:' to its entry to restrict it)", m.name)
 
+    # -- subtraction of a molecule --------------------------------------
+    def _templates(self, planet: str, build: bool = False) -> list[Path]:
+        """Model files of ``analyse.subtract`` for ``planet`` (empty: nothing to subtract for it)."""
+        if self.a.subtract is None:
+            return []
+        out = []
+        for want in self.a.subtract.models:
+            if isinstance(want, Path):
+                if planet_matches(model_planet(want), planet):
+                    out.append(require(want, "Check 'analyse: subtract:'."))
+                continue
+            found = [m for m in self._models(planet, False, build=build)
+                     if model_tag(m).rsplit("_", 1)[0] == want]
+            if len(found) > 1:
+                raise StepFailed(f"analyse.subtract: {len(found)} models of {want} for {planet} in "
+                                 "'analyse: models:'; give the csv of the one to subtract instead of its name.")
+            out += found
+        tags = [model_tag(m) for m in out]
+        if len(set(tags)) != len(tags):
+            raise StepFailed("analyse.subtract: the same template is listed twice")
+        return out
+
+    def _minus(self, templates: list[Path]) -> str:
+        """``minus-H2O``: folder and result label of spectra with ``templates`` subtracted."""
+        return "minus-" + "+".join(model_tag(t).rsplit("_", 1)[0] for t in templates)
+
+    def _planet_ccfs(self, name: str, planet: str, build: bool) -> list[tuple[str, Path, Path]]:
+        """Every CCF to make for a planet spectrum: ``(kind, model, .ccf file)``.
+
+        kind ``plain``: the merged spectrum; ``minus``: after the subtraction;
+        ``check``: the subtracted template itself on the subtracted spectrum, with
+        the night weights of its plain CCF, to show what is left of it.
+        With a subtraction, only its templates and the H2O models (night weights)
+        are also run on the plain spectrum.
+        """
+        stem = Path(name).stem
+        models = self._models(planet, False, build=build)
+        templates = self._templates(planet, build)
+        if not templates:
+            return [("plain", m, self.results / f"{stem}_{model_tag(m)}.ccf") for m in models]
+        label = self._minus(templates)
+        tags = {model_tag(t) for t in templates}
+        everything = models + [t for t in templates if model_tag(t) not in {model_tag(m) for m in models}]
+        plain = [m for m in everything if model_tag(m) in tags or "H2O" in model_tag(m).rsplit("_", 1)[0].split("-")]
+        # H2O first: its run writes the reference weights the other molecules need
+        plain.sort(key=lambda m: model_tag(m).rsplit("_", 1)[0] != "H2O")
+        return ([("plain", m, self.results / f"{stem}_{model_tag(m)}.ccf") for m in plain]
+                + [("check" if model_tag(m) in tags else "minus", m,
+                    self.results / f"{stem}_{label}_{model_tag(m)}.ccf") for m in everything])
+
+    def subtract(self, force: bool) -> None:
+        """Subtract the ``analyse.subtract`` templates from every planet spectrum, one solved factor per night."""
+        sub = self.a.subtract
+        if sub is None:
+            return
+        names = [n for n in self._common_names() if n != ALL_ROWS and "_anti_" not in n]
+        if not names:
+            log.warning("subtract: only planet spectra are subtracted, and there are none (analyse.spectra)")
+            return
+        nights = [d.name for d in self._obs()]
+        chosen = [n for n in nights if not sub.nights or _skipped(n, sub.nights)]
+        if not chosen:
+            raise StepFailed(f"analyse.subtract.nights {sub.nights} matches none of the nights")
+        for name in names:
+            planet = self.planet_for(name)
+            templates = self._templates(planet, build=True)
+            if not templates:
+                log.warning("subtract: no template for %s; its spectra are not subtracted", planet)
+                continue
+            self._subtract_one(name, planet, templates, chosen, force)
+
+    def _subtract_one(self, name: str, planet: str, templates: list[Path], chosen: list[str], force: bool) -> None:
+        """Subtract ``templates`` from one planet spectrum; writes the csv, the factor table and the plot."""
+        from ..analysis.subtract import plot_subtraction, subtract_templates
+
+        import numpy as np
+        import pandas as pd
+
+        sub = self.a.subtract
+        label = self._minus(templates)
+        merged = require(self.merged(name, ".csv"), "Run the merge step first.")
+        anti = require(self.merged(anti_name(name), ".csv"), "Run the merge step first.")
+        folder = self.spectra / label
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / merged.name
+        table_file = self.results / f"{Path(name).stem}_{label}.csv"
+        co = self.a.ccf_options
+        used = {k: co[k] for k in ("vel_linspace", "err_weight", "anti_SNR") if k in co}
+        settings = json.dumps({"templates": [str(t) for t in templates], "nights": chosen, "min_snr": sub.min_snr,
+                               "factors": sub.factors, **used}, sort_keys=True)
+        same = _sidecar(dest).is_file() and _sidecar(dest).read_text() == settings
+        if not force and same and table_file.exists() and not _outdated(dest, merged, anti, *templates):
+            return
+        grid = [int(x) for x in co.get("vel_linspace", (-300, 300, 601))]
+        try:
+            out, table, curves = subtract_templates(
+                pd.read_csv(merged), pd.read_csv(anti) if co.get("anti_SNR", True) else None,
+                {model_tag(t): pd.read_csv(t) for t in templates}, planet, nights=chosen,
+                min_snr=sub.min_snr, factors=sub.factors, velocities=np.linspace(*grid),
+                err_weight=bool(co.get("err_weight", True)))
+        except (OSError, ValueError, KeyError) as exc:
+            raise StepFailed(f"subtract {name}: {exc}") from exc
+        _sidecar(dest).unlink(missing_ok=True)
+        out.to_csv(dest, index=False)
+        _link(anti, folder / anti.name)  # the anti spectrum is the noise reference: not subtracted
+        table.to_csv(table_file, index=False, float_format="%.6g")
+        plot_subtraction(table, curves, self.plots / f"{table_file.stem}.png")
+        _sidecar(dest).write_text(settings)
+        log.info("subtract %s -> %s\n%s", name, dest, table.to_string(index=False, float_format="%.2f"))
+        for row in table[table["flag"] != ""].itertuples():
+            log.warning("subtract %s: %s is not fully removed (S/N %.1f left at %+.0f km/s); the template's shape "
+                        "does not match the data there", row.night, row.template, row.residual_snr,
+                        row.residual_velocity)
+
+    def _residual_input(self, merged: Path, model: Path, kind: str) -> tuple[Path, list[str]]:
+        """CCF input of a subtracted spectrum, with its reference weights in place, and extra script arguments."""
+        reference = "w_dict_ref_H2O.csv"
+        folder, args = merged.parent, []
+        exotic = not {"H2O", "CO"} & set(model_tag(model).rsplit("_", 1)[0].split("-"))
+        weights = self.spectra / "weights" / reference
+        if kind == "check" and not exotic:
+            # the script takes the night weights from the reference file when told to
+            # subtract; subtracting zero gives exactly that, with the template's own weights
+            args = [fancy("subtract", [0, 0])]
+            weights = self.spectra / "weights" / f"w_dict_{model_tag(model)}.csv"
+            folder = folder / f"check-{model_tag(model)}"
+            folder.mkdir(exist_ok=True)
+            for f in (merged, merged.with_name(anti_name(merged.name))):
+                _link(f, folder / f.name)
+        elif not exotic:
+            return merged, args
+        (folder / "weights").mkdir(exist_ok=True)
+        shutil.copy2(require(weights, "Run the CCF of the unsubtracted spectra first."), folder / "weights" / reference)
+        return folder / merged.name, args
+
     def ccf(self, force: bool) -> None:
         """Cross-correlate each merged spectrum with each model: planets via ``weighted_ccf_refactored`` -> ``results/<spectrum>_<species>_<vmr>.ccf``; all rows via :meth:`_ccf_map`."""
         self._need_models()
@@ -423,6 +561,7 @@ class Analysis:
         for name, planet in jobs:
             try:
                 models = self._models(planet, False, build=True)  # missing models are built here
+                planned = [] if name == ALL_ROWS else self._planet_ccfs(name, planet, build=True)
             except StepFailed as exc:  # e.g. a model that can't be built: the other planets still run
                 self.failures.append(str(exc))
                 log.error("%s", exc)
@@ -431,34 +570,46 @@ class Analysis:
                 self.failures.append(f"ccf {name}: no model for {planet}")
                 log.error("ccf %s: no model for %s; add one tagged _planet-<x> or with "
                           "'planet:' to 'analyse: models:'", name, planet)
-            for model in models:
-                tag = model_tag(model)
-                if name == ALL_ROWS:
+            if name == ALL_ROWS:
+                for model in models:
                     try:
-                        self._ccf_map(name, model, tag, force, planet)
+                        self._ccf_map(name, model, model_tag(model), force, planet)
                     except StepFailed as exc:  # keep going: planet CCFs and plots still run
                         self.failures.append(str(exc))
                         log.error("%s", exc)
-                    continue
-                dest = results / f"{Path(name).stem}_{tag}.ccf"
-                if not force and not _outdated(dest, self.merged(name, ".csv"),
-                                               self.merged(anti_name(name), ".csv"), model):
-                    continue
-                self._exotic_reference(model)
-                merged = require(self.merged(name, ".csv"), "Run the merge step first.")
-                require(self.merged(anti_name(name), ".csv"), "Run the merge step first.")
+                continue
+            for kind, model, dest in planned:
                 try:
-                    self._script(
-                        "weighted_ccf_refactored", fancy("f", merged), fancy("model", model),
-                        fancy("planet", planet), *common,
-                        what=f"ccf {name} x {tag}",
-                    )
+                    self._planet_ccf(name, planet, kind, model, dest, common, force)
                 except StepFailed as exc:  # keep going with the other spectra/models and the plots
                     self.failures.append(str(exc))
                     log.error("%s", exc)
-                    continue
-                shutil.copy2(merged.with_suffix(".ccf"), dest)
-                log.info("ccf: %s", dest)
+
+    def _planet_ccf(self, name: str, planet: str, kind: str, model: Path, dest: Path,
+                    common: list[str], force: bool) -> None:
+        """One planet CCF (``kind`` as in :meth:`_planet_ccfs`) into ``dest``, if it is out of date."""
+        merged = self.merged(name, ".csv")
+        if kind != "plain":
+            merged = self.spectra / self._minus(self._templates(planet)) / merged.name
+        anti = merged.with_name(anti_name(merged.name))
+        if not force and not _outdated(dest, merged, anti, model):
+            return
+        self._exotic_reference(model)
+        step = "merge" if kind == "plain" else "subtract"
+        require(merged, f"Run the {step} step first.")
+        require(anti, f"Run the {step} step first.")
+        extra: list[str] = []
+        if kind != "plain":
+            merged, extra = self._residual_input(merged, model, kind)
+        self._script(
+            "weighted_ccf_refactored", fancy("f", merged), fancy("model", model),
+            fancy("planet", planet), *common, *extra,
+            what=f"ccf {dest.stem}",
+        )
+        shutil.copy2(merged.with_suffix(".ccf"), dest)
+        if extra:  # the script also saves the (unchanged) spectra
+            merged.with_name(merged.stem + "_subtracted.csv").unlink(missing_ok=True)
+        log.info("ccf: %s", dest)
 
     def _ccf_map(self, name, model, tag, force, planet=None) -> None:
         """Run the all-rows CCF detection map for one model into ``results/ccf_map_<planet>_<species>_<vmr>/`` and copy its png to ``plots/``."""
@@ -501,8 +652,7 @@ class Analysis:
             for name in names:
                 if "_anti_" in name or name == ALL_ROWS:
                     continue
-                for model in self._models(self.planet_for(name), False, build=False):
-                    out.add(f"{Path(name).stem}_{model_tag(model)}.ccf")
+                out |= {dest.name for _, _, dest in self._planet_ccfs(name, self.planet_for(name), build=False)}
             return out
         except StepFailed:
             return None
@@ -548,7 +698,9 @@ class Analysis:
             if not force and not _outdated(png, ccf):
                 continue
             parts = ccf.stem.rsplit("_", 2)  # <spectrum>_<species>_<vmr>
-            plot_ccf(ccf, png, title=parts[-2] if len(parts) == 3 else ccf.stem, show=self.a.show)
+            title = parts[-2] if len(parts) == 3 else ccf.stem
+            minus = re.search(r"_minus-([^_]+)$", parts[0])
+            plot_ccf(ccf, png, title=f"{title} ({minus.group(1)} subtracted)" if minus else title, show=self.a.show)
 
 
 class _Tee:
@@ -572,6 +724,13 @@ def _tee(logfile: Path):
     logfile.parent.mkdir(parents=True, exist_ok=True)
     with open(logfile, "a", encoding="utf-8") as fh, contextlib.redirect_stdout(_Tee(sys.stdout, fh)):
         yield
+
+
+def _link(src: Path, dest: Path) -> None:
+    """(Re)make the symbolic link ``dest`` -> ``src``."""
+    if dest.is_symlink() or dest.exists():
+        dest.unlink()
+    os.symlink(src.resolve(), dest)
 
 
 def _sidecar(model: Path) -> Path:

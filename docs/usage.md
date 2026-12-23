@@ -154,6 +154,7 @@ and `postavg_planet_spectrum_bgsub_anti_nomodel_<i>.dat` (planet `i`), and
 | `preprocess` | splits each spectrum into chunks at wavelength gaps, crops chunk edges, sigma-clips outliers, drops spectra with too few points (and cuts the telluric lines, if asked) | `spectra/<night>/*_preprocessed.csv` |
 | `merge` | applies the velocity correction and merges all nights | `spectra/*_allspectra.parquet` (planets also `.csv`) |
 | `model` | builds petitRADTRANS templates for `models:` entries given as species + VMR | `models/prt-flux_*.csv` |
+| `subtract` | only with `subtract:` set: removes a molecule from the planet spectra | `spectra/minus-<X>/*.csv`; `results/<spectrum>_minus-<X>.csv`; `plots/<spectrum>_minus-<X>.png` |
 | `ccf` | weighted cross-correlation of every spectrum with every model | `results/<spectrum>_<species>_<vmr>.ccf`; `results/ccf_map_<planet>_<species>_<vmr>/` for all rows |
 | `plot` | CCF plots and the all-rows detection map | `plots/` |
 
@@ -173,6 +174,23 @@ about the star as its anti spectrum.
 to build with `create_model_prt.py` (petitRADTRANS, needs its opacity data).
 Built models are cached in `models/` and reused.
 
+**Subtracting a molecule.** Water hides weaker molecules such as CH4 and NH3.
+With `subtract: [H2O]`, SOTHIS scales the water template with one factor per
+night and subtracts it. The factor is solved so that the water CCF of that night
+is zero at the planet's velocity; nothing has to be tuned by hand. Then:
+
+1. the unsubtracted spectra are cross-correlated with the H2O models only (this
+   also gives the night weights): `<spectrum>_H2O_<vmr>.ccf`
+2. the subtracted spectra are cross-correlated with every model:
+   `<spectrum>_minus-H2O_CH4_<vmr>.ccf`
+3. among those, `<spectrum>_minus-H2O_H2O_<vmr>.ccf` shows the water that is left.
+
+The table `results/<spectrum>_minus-H2O.csv` lists the factor of each night, the
+water S/N before and after, and the largest residual within 70 km/s. A night is
+flagged `too much left` when that residual exceeds 5: the template's shape does
+not match the data, which no factor can fix. The original and the anti spectra
+are never changed, and all-rows maps are not subtracted.
+
 ## Project layout
 
 ```
@@ -183,6 +201,7 @@ Built models are cached in `models/` and reused.
     postavg_*.dat, extract.log planet, anti and all-rows spectra
   spectra/<night>/             links to the extracted spectra + *_preprocessed.csv
   spectra/*_allspectra.parquet merged over nights (planets: also .csv)
+  spectra/minus-<X>/           planet spectra with molecule X subtracted
   stars/<night>/               stellar spectrum and telluric mask (cut_tellurics only)
   models/                      petitRADTRANS templates
   results/                     .ccf files; ccf_map_<planet>_<species>_<vmr>/ (all rows)

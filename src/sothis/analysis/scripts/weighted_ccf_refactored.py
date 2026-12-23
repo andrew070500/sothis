@@ -202,6 +202,88 @@ def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocitie
 
     return w_dict
 
+def contrast_models(model, chunk_labels, planet, frame=None, model_path=""):
+    """The template of every chunk: ``{chunk_label: DataFrame}``.
+
+    Columns: ``wavelength``, ``contrast.no_baseline`` (used in the CCF),
+    ``weight.mask``/``weight.smooth`` and, if the model has a stellar flux,
+    ``sub`` (template without its baseline, used to subtract a molecule).
+    Chunks of the same date share one object.
+    """
+    ##################################
+    ### Transform flux to contrast ###
+    ##################################
+
+
+    COMPUTE_WITH_CONTRAST = 'stellar_flux' in model.columns
+
+    if not COMPUTE_WITH_CONTRAST:
+        Message(f"Model {cstr(os.path.basename(model_path)):r} does not contain a stellar flux", "!")
+        Message(f"In order do compute the CCF with contrast and not flux, recompute your model with '{cstr('create_model_prt.py')}' and provide a valid star file", "!")
+        Message(f"CCF will be computed with flux only...", '!')
+    else:
+        Message("Found stellar data. Contrast will be applied and shifts are taken into account.", '#')
+
+
+    chunk_contrast_models = {} # we use the same model for all, but the stellar spectrum is different for each chunk (shifted depending on the planet rad_vel, depending on date)
+    model_baseline = model['flux'] - model['flux.no_baseline']
+    # The contrast model only depends on the observation date (planet velocity), not on the chunk. It is built ONCE per date and the
+    # same object is shared by all the chunks of that date (it is never modified: compute_ccfs works on a cropped copy).
+    models_by_date = {}
+    with Task("Transforming flux to contrast", new_line=False):
+        for i, chunk_label in enumerate(chunk_labels):
+
+            model_key = chunk_label.split('_')[0] if COMPUTE_WITH_CONTRAST else None
+            if model_key in models_by_date:
+                chunk_contrast_models[chunk_label] = models_by_date[model_key]
+                continue
+
+            if not COMPUTE_WITH_CONTRAST:
+                chunk_contrast_models[chunk_label] = pd.DataFrame({
+                    'wavelength':model['wavelength'],
+                    'contrast.no_baseline':model['flux.no_baseline'], # /!\ this is no contrast, but contrast cannot be used!
+                    'weight.mask':model['weight.mask'],
+                    'weight.smooth':model['weight.smooth']
+                })
+                models_by_date[model_key] = chunk_contrast_models[chunk_label]
+                continue
+            date = chunk_label.split('_')[0]
+            planet_vel = Velocity.get(planet, date)['vrad_planet'] if (frame or os.environ.get("SOTHIS_VELOCITY_FRAME", "planet")) != "system" else 0.0 # we need that to know how to shift the stellar spectrum relative to the planet
+            # this was the relative radial velocity between planet and star
+
+            stellar_spectrum = model[
+                ['wavelength', 'stellar_flux', 'stellar_flux.baseline']
+            ].copy(deep=True)
+
+            # let's apply the correct doppler shift
+            z = planet_vel / astro_const.c.to(u.km/u.s).value
+            stellar_spectrum['wavelength'] = stellar_spectrum['wavelength'] * (1 + z)**(-1) # doing this changes absolutely nothing, the H absorption peaks in the stellar spectrum are wide enough to not be affected by the doppler shift
+            # justification for doppler shift (for beta pic b):
+            # => z > 0 because picB goes away
+            # => here we are in ref of picB, so * gets closer => blue shift
+            # => wl must decrease, but 1+z>1 so we must divide by it #
+            stellar_spectrum = pd.DataFrame({
+                'wavelength':model['wavelength'], # let's map it back on the initial model wavelengths
+                'stellar_flux':np.interp(model['wavelength'], stellar_spectrum['wavelength'], stellar_spectrum['stellar_flux']),
+                'stellar_flux.baseline':np.interp(model['wavelength'], stellar_spectrum['wavelength'], stellar_spectrum['stellar_flux.baseline'])
+            })
+
+            contrast = model['flux'] / stellar_spectrum['stellar_flux']
+            contrast_no_baseline = contrast - model_baseline / stellar_spectrum['stellar_flux'] # the second part here is very smooth, don't worry about it!
+            contrast_no_baseline_fake = contrast - model_baseline / stellar_spectrum['stellar_flux.baseline'] # this removes effectively the baseline but not the features linked to stllar absorption peaks, who help improve the SNR
+            chunk_contrast_models[chunk_label] = pd.DataFrame({
+                'wavelength':model['wavelength'],
+                'contrast.no_baseline': contrast, # /!\ contrast_no_baseline lowers significantly the SNR => contrast_no_baseline_fake is almost identical to contrast in terms of SNR, so its really the stellar features that matter
+                'weight.mask':model['weight.mask'],
+                'weight.smooth':model['weight.smooth'],
+                'weight': model['weight'],
+                'sub': contrast_no_baseline_fake,
+                'pseudo_contrast': pd.Series(contrast.to_numpy()[::-1]) # is used to remove systematics
+            }) # only flux of model is used. If instead use flux.no_baseline, please modify run_mcmc.py in get_broadened_model()
+            models_by_date[model_key] = chunk_contrast_models[chunk_label]
+
+    return chunk_contrast_models
+
 def run_weighted_ccf(
     spectra,
     model,
@@ -280,77 +362,7 @@ def run_weighted_ccf(
     chunk_labels = [chunk_label for chunk_label in chunk_labels if not chunk_label[:-2] in to_skip]
 
 
-    ##################################
-    ### Transform flux to contrast ###
-    ##################################
-
-
-    COMPUTE_WITH_CONTRAST = 'stellar_flux' in model.columns
-
-    if not COMPUTE_WITH_CONTRAST:
-        Message(f"Model {cstr(os.path.basename(model_path)):r} does not contain a stellar flux", "!")
-        Message(f"In order do compute the CCF with contrast and not flux, recompute your model with '{cstr('create_model_prt.py')}' and provide a valid star file", "!")
-        Message(f"CCF will be computed with flux only...", '!')
-    else:
-        Message("Found stellar data. Contrast will be applied and shifts are taken into account.", '#')
-
-
-    chunk_contrast_models = {} # we use the same model for all, but the stellar spectrum is different for each chunk (shifted depending on the planet rad_vel, depending on date)
-    model_baseline = model['flux'] - model['flux.no_baseline']
-    # The contrast model only depends on the observation date (planet velocity), not on the chunk. It is built ONCE per date and the
-    # same object is shared by all the chunks of that date (it is never modified: compute_ccfs works on a cropped copy).
-    models_by_date = {}
-    with Task("Transforming flux to contrast", new_line=False):
-        for i, chunk_label in enumerate(chunk_labels):
-
-            model_key = chunk_label.split('_')[0] if COMPUTE_WITH_CONTRAST else None
-            if model_key in models_by_date:
-                chunk_contrast_models[chunk_label] = models_by_date[model_key]
-                continue
-
-            if not COMPUTE_WITH_CONTRAST:
-                chunk_contrast_models[chunk_label] = pd.DataFrame({
-                    'wavelength':model['wavelength'],
-                    'contrast.no_baseline':model['flux.no_baseline'], # /!\ this is no contrast, but contrast cannot be used!
-                    'weight.mask':model['weight.mask'],
-                    'weight.smooth':model['weight.smooth']
-                })
-                models_by_date[model_key] = chunk_contrast_models[chunk_label]
-                continue
-            date = chunk_label.split('_')[0]
-            planet_vel = Velocity.get(planet, date)['vrad_planet'] if (frame or os.environ.get("SOTHIS_VELOCITY_FRAME", "planet")) != "system" else 0.0 # we need that to know how to shift the stellar spectrum relative to the planet
-            # this was the relative radial velocity between planet and star
-
-            stellar_spectrum = model[
-                ['wavelength', 'stellar_flux', 'stellar_flux.baseline']
-            ].copy(deep=True)
-
-            # let's apply the correct doppler shift
-            z = planet_vel / astro_const.c.to(u.km/u.s).value
-            stellar_spectrum['wavelength'] = stellar_spectrum['wavelength'] * (1 + z)**(-1) # doing this changes absolutely nothing, the H absorption peaks in the stellar spectrum are wide enough to not be affected by the doppler shift
-            # justification for doppler shift (for beta pic b):
-            # => z > 0 because picB goes away
-            # => here we are in ref of picB, so * gets closer => blue shift
-            # => wl must decrease, but 1+z>1 so we must divide by it #
-            stellar_spectrum = pd.DataFrame({
-                'wavelength':model['wavelength'], # let's map it back on the initial model wavelengths
-                'stellar_flux':np.interp(model['wavelength'], stellar_spectrum['wavelength'], stellar_spectrum['stellar_flux']),
-                'stellar_flux.baseline':np.interp(model['wavelength'], stellar_spectrum['wavelength'], stellar_spectrum['stellar_flux.baseline'])
-            })
-
-            contrast = model['flux'] / stellar_spectrum['stellar_flux']
-            contrast_no_baseline = contrast - model_baseline / stellar_spectrum['stellar_flux'] # the second part here is very smooth, don't worry about it!
-            contrast_no_baseline_fake = contrast - model_baseline / stellar_spectrum['stellar_flux.baseline'] # this removes effectively the baseline but not the features linked to stllar absorption peaks, who help improve the SNR
-            chunk_contrast_models[chunk_label] = pd.DataFrame({
-                'wavelength':model['wavelength'],
-                'contrast.no_baseline': contrast, # /!\ contrast_no_baseline lowers significantly the SNR => contrast_no_baseline_fake is almost identical to contrast in terms of SNR, so its really the stellar features that matter
-                'weight.mask':model['weight.mask'],
-                'weight.smooth':model['weight.smooth'],
-                'weight': model['weight'],
-                'sub': contrast_no_baseline_fake,
-                'pseudo_contrast': pd.Series(contrast.to_numpy()[::-1]) # is used to remove systematics
-            }) # only flux of model is used. If instead use flux.no_baseline, please modify run_mcmc.py in get_broadened_model()
-            models_by_date[model_key] = chunk_contrast_models[chunk_label]
+    chunk_contrast_models = contrast_models(model, chunk_labels, planet, frame, model_path)
 
 
     ###############################

@@ -59,6 +59,8 @@ analyse:                   # preprocess -> merge -> model -> CCF -> plot
     - ~/SOTHIS-projects/models/prt-flux_wl-2800nm-4800nm_species-H2O_vmr-1.00e-04_temp-1700K_rad-1.65_logg-4.18_kIR-5.0e-03_rot-20.0kms-0.81_planet-b.csv
     # - species: [CO]
     #   vmr: [1e-4]
+  # subtract: [H2O]        # remove water first (one solved factor per night), then run the CCF of every model;
+                           # options: {models: [H2O], nights: [H], min_snr: 5}, see docs/configuration.md
   model_options:           # create_model_prt.py arguments for built models (0 = literature value)
     wl_range: [2800, 4800] # nm
     rot: 20                # km/s rotational broadening; 0 = none
