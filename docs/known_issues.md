@@ -112,3 +112,11 @@ S/N 17 showed up. Pixels with an error below 0.2 times the median error of their
 Still open: the likelihood assumes the model has the same strength in every night. In K2148 planet b's H2O is about
 10 times weaker than in L and M (cause unknown), so with the K band included the map is safe but less sensitive
 (planet b, 2025: 8.2 with K, 10.6 without).
+
+## K band: flux scale lost in pycrires (2026-12-23)
+
+pycrires `remove_systematics(normalize=True)` divides every row of every order by its scatter and does not multiply it
+back. K spectra were therefore not planet/star contrasts: planet b's H2O came out at 0.03 (K2148) and 0.12 (K2192) of
+the model instead of the 0.3 seen in L and M. The extraction now multiplies the scatter back (`restore_row_scale: true`;
+`false` gives the old units). After that both nights give 0.32. K nights extracted before this need
+`--force planet_spectra` (only the last two steps are redone); the planet CCFs hardly change, the maps do.

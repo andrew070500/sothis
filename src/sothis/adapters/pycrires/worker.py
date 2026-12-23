@@ -52,6 +52,7 @@ DEFAULTS = {
     "telluric_mask": [0.6, 1.6],
     "svd_broadening_kernel": True,
     "n_modes": 5,                 # remove_systematics
+    "restore_row_scale": True,    # undo pycrires' division of every row by its scatter, see systematics_removed
     "exclude_planet_rows": False, # pipeline_KHJ.py computed them but passed None
     "pixel_scale": 0.056,         # arcsec / pixel along the slit
     "chunk_size": 100,            # wavelength chunk for the empirical PSF
@@ -363,10 +364,37 @@ def _save(path: Path, wave, spec, err, err2) -> None:
     say(f"wrote {path}")
 
 
-def write_planets(ctx) -> None:
-    """Extract and write the planet and anti-planet spectra (``postavg_planet_spectrum_bgsub[_anti]_nomodel_<i>.dat``) and/or the all-rows file."""
+def systematics_removed(ctx, path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """SPEC and ERR (det, order, rows, columns) of one remove_systematics file, in the units of the star.
+
+    pycrires remove_systematics(normalize=True) divides every row of every order by its scatter and does not
+    multiply it back, so the spectra it writes have no common flux scale: planet/star came out about 10 times too
+    small in 2025-09-30_K2148 and differed from night to night. The scatter is computed again here from the
+    remove_starlight file, the same way pycrires does it, and multiplied back (option ``restore_row_scale``).
+    """
     from astropy.io import fits
 
+    with fits.open(path, memmap=False) as hdu:
+        spec, err = hdu["SPEC"].data.astype(float), hdu["ERR"].data.astype(float)
+    if not ctx["o"].get("restore_row_scale", True):
+        return spec, err
+    from pycrires import util
+
+    before = fits.getdata(ctx["product"] / "remove_starlight" / Path(path).name, "SPEC").astype(float)
+    if before.shape != spec.shape:
+        raise SystemExit(f"{path}: remove_starlight and remove_systematics files do not belong together")
+    with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)  # empty rows
+        for d in range(spec.shape[0]):
+            for order in range(spec.shape[1]):
+                scatter = np.nanstd(util.flag_outliers(before[d, order], sigma=3.0), axis=1)[:, np.newaxis]
+                spec[d, order] *= scatter
+                err[d, order] *= scatter
+    return spec, err
+
+
+def write_planets(ctx) -> None:
+    """Extract and write the planet and anti-planet spectra (``postavg_planet_spectrum_bgsub[_anti]_nomodel_<i>.dat``) and/or the all-rows file."""
     o = ctx["o"]
     s = stellar_model(ctx)
     seps = separations_px(ctx)
@@ -378,10 +406,10 @@ def write_planets(ctx) -> None:
     pl_spec, pl_err = np.zeros(shape), np.zeros(shape)
     an_spec, an_err = np.zeros(shape), np.zeros(shape)
     for j, f in enumerate(files):
-        with fits.open(f, memmap=False) as hdu:
-            total_rows = hdu["SPEC"].data.shape[2]
-            spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
-            err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
+        spec, err = systematics_removed(ctx, f)
+        total_rows = spec.shape[2]
+        spec = spec.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
+        err = err.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
         for k, sep in enumerate(seps):
             pl_row = (total_rows - 1) / 2 - sep
             pl_rows = np.arange(np.round(pl_row) - half, np.round(pl_row) + half + 1, 1, dtype=int)
@@ -454,9 +482,9 @@ def write_all_rows(ctx) -> None:
     wsum = np.zeros((len(row_ids), n_pix))
     exposures = np.zeros((len(files), len(row_ids), n_pix), dtype=np.float32)
     for j, f in enumerate(files):
-        with fits.open(f, memmap=False) as hdu:
-            spec = hdu["SPEC"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
-            err = hdu["ERR"].data.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
+        spec, err = systematics_removed(ctx, f)
+        spec = spec.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
+        err = err.transpose(2, 0, 1, 3).reshape(total_rows, -1)[:, s["order"]]
         for i, start in enumerate(range(0, n_pix, chunk)):
             sl = slice(start, start + chunk)
             psf = psfs[i]
