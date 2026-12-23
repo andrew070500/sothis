@@ -58,3 +58,31 @@ def test_empty_row_and_planet_frame_are_refused(tmp_path):
         row_sums(spectra, errors, model, V)
     with pytest.raises(ValueError, match="all_rows_frame"):
         run_ccf_map(tmp_path / "x.parquet", tmp_path / "m.csv", frame="planet", map_weights="likelihood")
+
+
+def test_stretch_with_far_too_small_errors_does_not_take_over():
+    """2025-09-30_K2148 at 2002-2015 nm: flux and errors 20-40 times too small outweighed all other nights."""
+    import numpy as np
+    import pandas as pd
+
+    from sothis.analysis.likelihood_map import row_sums, trusted_pixels
+
+    rng = np.random.default_rng(3)
+    velocities = np.linspace(-300, 300, 121)
+    model_wave = np.linspace(1990, 2110, 60000)
+    lines = sum(np.exp(-0.5 * ((model_wave - c) / 0.02) ** 2) for c in rng.uniform(1995, 2105, 150))
+    model = pd.DataFrame({"wavelength": model_wave, "flux.no_baseline": lines})
+    wave_ok, wave_bad = np.linspace(2060, 2100, 5000), np.linspace(2000, 2012, 1500)
+    planet = 0.6 * np.interp(wave_ok / (1 + 10 / 299792.458), model_wave, lines)
+    flux = {"1": rng.normal(size=1500) / 30, "2": planet + rng.normal(size=5000)}
+    error = {"1": np.full(1500, 1 / 30), "2": np.ones(5000)}
+    night = "2025-09-30_K2148_"
+    spectra = pd.concat([pd.DataFrame({f"{night}{k}.wavelength": w, f"{night}{k}.flux": flux[k]})
+                         for k, w in (("1", wave_bad), ("2", wave_ok))], axis=1)
+    errors = {night + k: {"error": pd.Series(e).reindex(range(len(spectra)))} for k, e in error.items()}
+    used = trusted_pixels({k: e["error"].to_numpy() for k, e in errors.items()})
+    assert used[night + "1"].sum() == 0 and used[night + "2"].sum() == 5000
+    num, norm = row_sums(spectra, errors, model, velocities)
+    curve = num / np.sqrt(norm)
+    assert abs(velocities[curve.argmax()] - 10) <= 5
+    assert curve.max() > 5 * curve[np.abs(velocities) > 100].std()

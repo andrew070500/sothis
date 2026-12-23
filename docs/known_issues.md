@@ -102,3 +102,13 @@ before this date do not have it: the CCF then falls back to the pycrires errors.
 To add it, only the last step has to be redone (the reduction is kept):
 `--force all_rows_spectra` of the pycrires worker.
 Spectra without this column, such as 2024-10-21_K2166, keep their own errors.
+
+## Likelihood map: stretches with far too small errors (2026-12-23)
+
+2025-09-30_K2148 has flux and errors 20-40 times too small at 2002-2015 nm (a smaller case: 2025-09-30_M4266 at
+3479-3502 nm). `map_weights: likelihood` gave this stretch 99.9% of the weight: planet b disappeared and a false peak of
+S/N 17 showed up. Pixels with an error below 0.2 times the median error of their night are now left out.
+
+Still open: the likelihood assumes the model has the same strength in every night. In K2148 planet b's H2O is about
+10 times weaker than in L and M (cause unknown), so with the K band included the map is safe but less sensitive
+(planet b, 2025: 8.2 with K, 10.6 without).
