@@ -128,3 +128,19 @@ contrasts and could not be compared with the L and M bands. The extraction now
 multiplies the scatter back (`restore_row_scale: true`; `false` gives the old
 units). K nights extracted before this need `--force planet_spectra` (only the
 last two steps are redone).
+
+## Wrong wavelengths in some L and M nights
+
+**Symptom:** the planet's lines are weak or missing in one night although its
+star looks fine.
+
+**Cause:** the planet spectra take their wavelengths from the cr2res
+trace-wave tables. A few orders, or all of them, can be off by more than the
+width of a line. molecfit finds the right wavelengths on the star, but its result
+is not used in the PSF subtraction.
+
+**Fix in SOTHIS:** `analyse: check_wavelengths: true` (default) compares the
+star with the telluric model of the night and corrects the wrong pieces in the
+preprocess step. The extracted `.dat` files keep the original wavelengths, so
+correct them too (`sothis.analysis.wavelength_check`) if you use them outside
+SOTHIS.

@@ -334,7 +334,7 @@ def _fake_steps(monkeypatch, calls):
     """Stand-ins for the in-process preprocess and merge functions."""
     from sothis.analysis import merge, preprocess
 
-    def fake_pre(path, opts=None, star_folder=None, cut_telluric=False, subtract_star=False):
+    def fake_pre(path, opts=None, star_folder=None, cut_telluric=False, subtract_star=False, corrections=None):
         calls.append(("preprocess", {"f": str(path), "cut_telluric": cut_telluric}))
         out = preprocess.output_path(path)
         out.write_text("x\n")

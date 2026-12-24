@@ -121,6 +121,7 @@ class AnalyseConfig:
     planet_names: list[str] | None = None
     cut_tellurics: bool = False  # needs locate_telluric_lines on the star first
     subtract_star_lines: bool = False  # fit and subtract the star's leftover lines in preprocess
+    check_wavelengths: bool = True  # L and M: check the wavelengths with the telluric lines, correct wrong pieces
     # velocity frame for all-rows spectra: system (barycentric + systemic only,
     # blind search: CCF peak at 0 = star, elsewhere = planet) or planet
     all_rows_frame: str = "system"
@@ -242,6 +243,7 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         planet_names=[str(n) for n in names] if names else None,
         cut_tellurics=bool(data.get("cut_tellurics", False)),
         subtract_star_lines=bool(data.get("subtract_star_lines", False)),
+        check_wavelengths=bool(data.get("check_wavelengths", True)),
         all_rows_frame=frame,
         all_rows_skip=[str(x) for x in (data.get("all_rows_skip") or [])],
         models=models,
