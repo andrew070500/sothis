@@ -80,8 +80,10 @@ class ExtractConfig:
 PREPROCESS_OPTIONS = ("std_treshold", "peak_width", "crop_nm", "chunk_gap", "min_points")
 MERGE_OPTIONS = ("chunk_gap",)
 MODEL_OPTIONS = ("wl_range", "T_int", "radius", "log_g", "k_IR", "rot", "epsilon", "star_file")
-CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR",
+CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR", "night_weights", "noise",
                "workers", "pixel_scale_arcsec", "center_row", "map_weights")  # last four: all_rows only
+NIGHT_WEIGHTS = ("equal", "snr")
+NOISE = ("largest", "anti")
 MAP_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
 SPECTRA_MODES = ("auto", "planets", "all_rows", "both")
 _OLD_ANALYSE_KEYS = ("spectrum", "species", "model_folder", "star_spectrum", "reference_model")
@@ -234,6 +236,10 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
     ccf_options = options("ccf_options", CCF_OPTIONS)
     if ccf_options.get("map_weights", "equal") not in MAP_WEIGHTS:
         raise ConfigError(f"analyse.ccf_options.map_weights must be one of {MAP_WEIGHTS}")
+    if ccf_options.get("night_weights", "equal") not in NIGHT_WEIGHTS:
+        raise ConfigError(f"analyse.ccf_options.night_weights must be one of {NIGHT_WEIGHTS}")
+    if ccf_options.get("noise", "largest") not in NOISE:
+        raise ConfigError(f"analyse.ccf_options.noise must be one of {NOISE}")
 
     names = data.get("planet_names")
     if isinstance(names, str):

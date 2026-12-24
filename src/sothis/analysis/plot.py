@@ -70,7 +70,8 @@ RCPARAMS = {
 def ccf_in_snr(ccf: pd.DataFrame, peak_kms: float = PEAK_KMS) -> tuple[np.ndarray, np.ndarray, float]:
     """(planet S/N, anti S/N, velocity of the planet-CCF maximum)."""
     peak_out = ccf["velocity"].between(-peak_kms - 30, peak_kms + 30)
-    noise = ccf["anti_ccf"][~peak_out].std()
+    # the noise the CCF script used; older files: the scatter of the anti-CCF
+    noise = float(ccf["noise"].iloc[0]) if "noise" in ccf else ccf["anti_ccf"][~peak_out].std()
     peak_v = float(ccf.iloc[int(np.argmax(ccf.iloc[:, 1])), 0])
     return (ccf["ccf"] / noise).to_numpy(), (ccf["anti_ccf"] / noise).to_numpy(), peak_v
 
@@ -95,6 +96,9 @@ def plot_ccf(ccf_path: str | Path, png: str | Path | None = None, title: str = "
         fig, ax = plt.subplots(figsize=(16, 9))
         ax.plot(ccf["velocity"], snr, color="k", lw=2, label="Planet-CCF")
         ax.plot(ccf["velocity"], anti, color="grey", lw=1, label="Anti-CCF")
+        if "noise" in ccf and "auto_ccf" in ccf:
+            ax.plot(ccf["velocity"], ccf["auto_ccf"] / ccf["noise"], color="C2", lw=1, ls="--", label="Model's own CCF, scaled")
+            ax.legend(loc="upper right", frameon=False, fontsize="small")
         ax.set_xlabel(r"Velocity [$km\,s^{-1}$]")
         ax.set_ylabel("S/N")
         ax.set_title(title, x=0.1, y=0.85)

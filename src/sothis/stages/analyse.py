@@ -572,7 +572,7 @@ class Analysis:
         self._need_models()
         names = self._common_names()
         co = dict(self.a.ccf_options)
-        map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row") if k in co}
+        map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row", "map_weights") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
         results = self.results
         jobs = []  # (spectrum, planet)
