@@ -95,3 +95,43 @@ def test_preprocess_changes_only_the_wavelengths(tmp_path):
     done = pd.read_csv(preprocess_file(dat, corrections=table))
     assert np.allclose(done["wavelength"], plain["wavelength"] * (1 - 50 / wc.C_KMS), rtol=1e-12)
     pd.testing.assert_frame_equal(done.drop(columns="wavelength"), plain.drop(columns="wavelength"))
+
+
+def _star_and_sky(shift, end=2020):
+    rng = np.random.default_rng(5)
+    wave = np.arange(2000, 2030, 0.008)
+    sky_wave = np.arange(1990, 2040, 0.004)
+    sky = np.ones(len(sky_wave))
+    for centre, depth in zip(rng.uniform(1992, 2038, 120), rng.uniform(0.1, 0.8, 120)):
+        sky *= 1 - depth * np.exp(-0.5 * ((sky_wave - centre) / 0.01) ** 2)
+    v = np.where(wave < end, shift, 0.0)  # only the start is wrong
+    flux = 1000 * np.interp(wave * (1 + v / 299792.458), sky_wave, sky) * rng.normal(1, 0.01, len(wave))
+    return np.array([wave, flux]).T, np.array([sky_wave, sky]).T
+
+
+@pytest.mark.parametrize("shift", [0, 30, -60])
+def test_pycrires_star_is_only_checked(tmp_path, shift):
+    star, sky = _star_and_sky(shift)
+    (tmp_path / "extr" / wc.SKY_MODEL).parent.mkdir(parents=True)
+    np.savetxt(tmp_path / "extr" / wc.SKY_MODEL, sky)
+    np.savetxt(tmp_path / "star.dat", star)
+    table = wc.check_star(star, sky)
+    assert [t["status"] for t in table] == ["shifted" if shift else "fine"] * 2 + ["fine"]
+    message = wc.pycrires_warning(tmp_path)
+    if shift:
+        assert abs(table[0]["shift"] - shift) <= 4 and "2 of 3" in message
+    else:
+        assert message is None
+
+
+def test_one_shifted_part_gives_no_warning(tmp_path):
+    star, sky = _star_and_sky(30, end=2010)
+    (tmp_path / "extr" / wc.SKY_MODEL).parent.mkdir(parents=True)
+    np.savetxt(tmp_path / "extr" / wc.SKY_MODEL, sky)
+    np.savetxt(tmp_path / "star.dat", star)
+    assert [t["status"] for t in wc.check_star(star, sky)] == ["shifted", "fine", "fine"]
+    assert wc.pycrires_warning(tmp_path) is None
+
+
+def test_no_star_no_warning(tmp_path):
+    assert wc.pycrires_warning(tmp_path) is None

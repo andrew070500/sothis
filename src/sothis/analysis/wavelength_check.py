@@ -35,6 +35,12 @@ SMOOTH_PIXELS = 301
 STAR = "cr2res_obs_nodding_extracted_combined.fits"
 MODEL = "BEST_FIT_MODEL_STAR.fits"
 CACHE = "wavelength_check.json"
+SKY_MODEL = Path("calib") / "run_skycalc" / "transm_spec.dat"  # pycrires nights
+PARTS = 3  # each piece of a pycrires star is checked in this many parts
+MIN_LINES = 0.02  # scatter of the model's lines needed to check a part
+MIN_PARTS = 2  # shifted parts needed for a warning: a single one can be a badly extracted stretch
+STAR_LIMIT = 150.0  # km/s; largest shift looked for
+WEAK_MATCH = (0.65, 0.4)  # a part with a weaker match counts too if a shift improves it this much
 
 
 def _lines(flux: np.ndarray) -> np.ndarray:
@@ -68,9 +74,9 @@ class _Piece:
         star, model = star - star.mean(), model - model.mean()
         return float(star @ model / np.sqrt((star @ star) * (model @ model) + 1e-30))
 
-    def shift(self, part) -> tuple[float, float]:
+    def shift(self, part, limit: float = 100.0) -> tuple[float, float]:
         """Best constant shift (km/s) of a part of the piece and its match."""
-        best = max((self.match((v, 0, 0), part), v) for v in np.arange(-100.0, 101.0, 2.0))
+        best = max((self.match((v, 0, 0), part), v) for v in np.arange(-limit, limit + 1, 2.0))
         return best[1], best[0]
 
     def fit(self) -> tuple[np.ndarray, float]:
@@ -155,6 +161,47 @@ def check_night(extr: str | Path) -> list[dict] | None:
                 table.append({"chip": chip, "order": name[:2], **check_piece(w[ok], f[ok], model_wave, model_flux)})
     _predict_unmeasured(table)
     return sorted(table, key=lambda t: t["lo"])
+
+
+def check_star(star: np.ndarray, model: np.ndarray) -> list[dict]:
+    """Shift of every part of a pycrires star (wavelength nm, flux) against the sky's transmission (same columns).
+
+    Only a check: ``status`` is ``fine``, ``shifted``, or ``unmeasured`` (too few lines, or no clear match).
+    """
+    star = star[np.isfinite(star[:, :2]).all(1)]
+    star, model = star[np.argsort(star[:, 0])], model[np.argsort(model[:, 0])]
+    step = np.diff(star[:, 0])
+    table = []
+    for piece in np.split(star, np.where(step > 50 * np.median(step))[0] + 1):
+        if len(piece) < 1000:
+            continue
+        for part in np.array_split(piece, PARTS):
+            p = _Piece(part[:, 0], part[:, 1], model[:, 0], model[:, 1])
+            lines = _lines(np.interp(part[:, 0], model[:, 0], model[:, 1]))[p.use].std()
+            shift, best = p.shift(p.use, STAR_LIMIT)
+            here = p.match((0, 0, 0))
+            measured = lines > MIN_LINES and (best > MIN_MATCH or best > WEAK_MATCH[0] and best - here > WEAK_MATCH[1])
+            wrong = measured and abs(shift) > MIN_SHIFT and best - here > MIN_GAIN
+            table.append({"lo": float(part[0, 0]), "hi": float(part[-1, 0]), "match_before": here, "match_after": best,
+                          "shift": float(shift), "status": "shifted" if wrong else "fine" if measured else "unmeasured"})
+    return table
+
+
+def pycrires_warning(night: str | Path) -> str | None:
+    """Warning text when the star of a pycrires night (K, H, J) does not follow the sky model; None if it does."""
+    star, model = Path(night) / "star.dat", Path(night) / "extr" / SKY_MODEL
+    if not star.is_file() or not model.is_file():
+        return None
+    import pandas as pd
+
+    table = check_star(pd.read_csv(star, sep=r"\s+", header=None, usecols=[0, 1]).to_numpy(float), np.loadtxt(model))
+    wrong = [t for t in table if t["status"] == "shifted"]
+    if len(wrong) < MIN_PARTS:
+        return None
+    checked = sum(t["status"] != "unmeasured" for t in table)
+    return (f"the star does not match the telluric lines in {len(wrong)} of {checked} checked parts; the wavelengths are "
+            "NOT corrected, look at the slit_curv and correct_wavelengths_2d steps of the reduction:\n  "
+            + "\n  ".join(f"{t['lo']:.0f}-{t['hi']:.0f} nm: {t['shift']:+.0f} km/s" for t in wrong))
 
 
 def night_corrections(extr: str | Path, cache: str | Path) -> list[dict] | None:

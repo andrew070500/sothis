@@ -305,7 +305,7 @@ class Analysis:
 
     def _wavelengths(self, dirs: ObservationDirs) -> tuple[list[dict] | None, list[Path]]:
         """Wavelength corrections of one night (L and M only) and the file that holds them."""
-        from ..analysis.wavelength_check import CACHE, describe, night_corrections
+        from ..analysis.wavelength_check import CACHE, describe, night_corrections, pycrires_warning
 
         cache = self.spectra / dirs.name / CACHE
         if not self.a.check_wavelengths:
@@ -316,6 +316,9 @@ class Analysis:
             return None, []
         table = night_corrections(dirs.extr, cache)
         if table is None:
+            message = pycrires_warning(dirs.root)
+            if message:
+                log.warning("%s: %s", dirs.name, message)
             return None, []
         lines = describe(table)
         if lines:
