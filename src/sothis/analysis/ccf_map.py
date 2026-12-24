@@ -28,7 +28,6 @@ from typing import Any
 import matplotlib
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
-import matplotlib.colors as mcolors  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
@@ -615,7 +614,7 @@ def plot_detection_map(
     """Plot velocity-dependent S/N across extracted rows.
 
     ``expected`` = (velocity [km/s], spatial offset [arcsec][, telluric velocity])
-    of the planet: white dashed lines, telluric frame as a grey dotted line.
+    of the planet: white dashed lines, telluric frame as a light grey dotted line.
     """
     y, y_label, categorical_labels = make_spatial_axis(
         row_ids, pixel_scale_arcsec, center_row
@@ -625,12 +624,12 @@ def plot_detection_map(
     snr_map = snr_map[order, :]
     sorted_row_ids = [row_ids[i] for i in order]
 
-    finite = np.abs(snr_map[np.isfinite(snr_map)])
+    finite = snr_map[np.isfinite(snr_map)]
     if finite.size == 0:
         raise ValueError("No finite S/N values are available to plot.")
-    vmax = float(np.max(finite))
-    if not np.isfinite(vmax) or vmax == 0:
-        vmax = 1.0
+    vmin, vmax = float(finite.min()), float(finite.max())  # bright = high S/N
+    if vmin == vmax:
+        vmin, vmax = vmin - 1.0, vmax + 1.0
 
     fig, ax = plt.subplots(figsize=(13, 7))
     mesh = ax.pcolormesh(
@@ -638,8 +637,9 @@ def plot_detection_map(
         cell_edges(y),
         snr_map,
         shading="flat",
-        cmap="RdBu_r",
-        norm=mcolors.TwoSlopeNorm(vmin=-vmax, vcenter=0, vmax=vmax),
+        cmap="inferno",
+        vmin=vmin,
+        vmax=vmax,
         rasterized=True,
     )
     fig.colorbar(mesh, ax=ax, label="CCF S/N")
@@ -651,7 +651,7 @@ def plot_detection_map(
         v_exp, y_exp = expected[:2]
         v_tel = expected[2] if len(expected) > 2 else None
         if v_tel is not None and np.isfinite(v_tel):
-            ax.axvline(v_tel, color="grey", ls=":", lw=1.2)
+            ax.axvline(v_tel, color="lightgrey", ls=":", lw=1.2)
         if v_exp is not None and np.isfinite(v_exp):
             ax.axvline(v_exp, color="white", ls="--", lw=1)
         if y_exp is not None and np.isfinite(y_exp) and categorical_labels is None:
