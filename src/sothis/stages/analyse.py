@@ -290,6 +290,7 @@ class Analysis:
         opts = PreprocessOptions(**self.a.preprocess_options)
         for dirs in self._obs():
             table, checked = self._wavelengths(dirs)
+            bad: list[tuple[float, float, str]] | None = None  # worked out once per night, only if something is preprocessed
             for name in self._wanted(dirs):
                 src = require(self.spectra / dirs.name / name, "Run the collect step first.")
                 if not force and not _outdated(output_path(src), src, *checked):
@@ -298,10 +299,30 @@ class Analysis:
                 try:
                     if self.a.subtract_star_lines:
                         self._collect_star(dirs)
+                    if bad is None:
+                        bad = self._bad_orders(dirs)
                     preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines, table,
-                                    self.a.errors == "scatter")
+                                    self.a.errors == "scatter", bad)
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise StepFailed(f"preprocess {dirs.name}/{name}: {exc}") from exc
+
+    def _bad_orders(self, dirs: ObservationDirs) -> list[tuple[float, float, str]]:
+        """Orders of one night to leave out (nights reduced with cr2res only), named in a warning."""
+        from ..analysis.bad_orders import find_bad_orders
+
+        star = dirs.extr / "cr2res_obs_nodding_extracted_combined.fits"
+        if not self.a.leave_out_bad_orders or not star.exists():
+            return []
+        files = [self.spectra / dirs.name / name for name in self._wanted(dirs)]
+        try:
+            bad = find_bad_orders(star, files)
+        except (OSError, ValueError, KeyError, IndexError) as exc:
+            log.warning("%s: cannot check for bad orders (%s); all orders are used", dirs.name, exc)
+            return []
+        if bad:
+            log.warning("%s: %d of its orders can't be trusted and are left out:\n  %s", dirs.name, len(bad),
+                        "\n  ".join(f"{first:.0f}-{last:.0f} nm: {why}" for first, last, why in bad))
+        return bad
 
     def _wavelengths(self, dirs: ObservationDirs) -> tuple[list[dict] | None, list[Path]]:
         """Wavelength corrections of one night (L and M only) and the file that holds them."""

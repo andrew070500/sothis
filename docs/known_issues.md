@@ -128,6 +128,14 @@ small. `map_weights: likelihood` gave such a stretch almost all of the weight,
 which hid real signals and made false peaks. Pixels with an error below 0.2
 times the median error of their night are now left out.
 
+That did not catch everything (2026-12-24). An order in which the star has almost
+no light (for example in the CO2 band near 4.3 micron) can have normal looking
+errors, and an order in which the fit of the star failed can have flux and errors
+several times too small. Close to the star one such order can get half of the weight of
+all nights. Preprocess now leaves out both kinds, for the CCFs and all maps
+(`leave_out_bad_orders`). Only L and M nights are checked. Nights preprocessed
+before need `--force`.
+
 Still open: the likelihood assumes the model has the same strength in every
 night. If it differs between nights or bands, the map is less sensitive.
 

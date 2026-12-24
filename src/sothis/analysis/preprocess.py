@@ -6,6 +6,7 @@ Steps:
 2. per spectrum (one per slit row for all-rows files): cut into chunks at
    wavelength gaps, crop each chunk by ``crop_nm`` at both ends, iteratively
    remove points more than ``std_treshold`` sigma off (broadened by ``peak_width``)
+   (orders found unreliable, see :mod:`sothis.analysis.bad_orders`, are left out here)
 3. drop spectra left with fewer than ``min_points`` points
 4. optionally subtract the star's leftover lines (see :mod:`sothis.analysis.star_lines`)
 5. per spectrum: flux deviation, asymmetric-least-squares baseline,
@@ -28,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from .bad_orders import outside
 
 log = logging.getLogger("sothis")
 
@@ -147,11 +150,13 @@ def preprocess_spectrum(
     telluric_mask: pd.DataFrame | None = None,
     label: str = "",
     star: tuple[np.ndarray, np.ndarray] | None = None,
+    bad_orders: list[tuple[float, float, str]] | None = None,
 ) -> pd.DataFrame:
     """Clean and baseline one extracted spectrum (all rows: every row on its own).
 
     ``star`` = (wavelength, flux) of the star: its leftover lines are fitted to
     and subtracted from every spectrum. None: no subtraction.
+    ``bad_orders``: (first nm, last nm, why) of the orders to leave out.
     """
     opts = opts or PreprocessOptions()
     cleaned = spectrum[spectrum["flux"].notna()].copy(deep=True)
@@ -173,6 +178,8 @@ def preprocess_spectrum(
     clipped = []
     for row_label, row in spectra:
         row_cleaned = clip_spectrum(row, gap_treshold, opts)
+        if row_cleaned is not None and bad_orders:
+            row_cleaned = row_cleaned[outside(row_cleaned["wavelength"].to_numpy(), bad_orders)].copy(deep=True)
         if row_cleaned is None or len(row_cleaned) < opts.min_points:
             log.warning("%s %s: not enough data left, dropped", label, row_label)
             continue
@@ -205,12 +212,14 @@ def preprocess_file(
     subtract_star: bool = False,
     corrections: list[dict] | None = None,
     scatter_errors: bool = False,
+    bad_orders: list[tuple[float, float, str]] | None = None,
 ) -> Path:
     """Preprocess one postavg_*.dat in an observation folder <date>_<setting>; returns the csv path.
 
     ``corrections``: wavelength corrections of the night (see :mod:`sothis.analysis.wavelength_check`).
     ``scatter_errors``: rescale the errors to the scatter of the flux (see :mod:`sothis.analysis.error_check`);
     a warning is given in any case if they do not agree.
+    ``bad_orders``: orders to leave out, from :func:`sothis.analysis.bad_orders.find_bad_orders`.
     """
     path = Path(path)
     if path.suffix != ".dat":
@@ -228,7 +237,8 @@ def preprocess_file(
         if star_folder is None:
             raise ValueError("subtract_star needs star_folder")
         star = read_star(find_star(star_folder, path.parent.name))
-    result = preprocess_spectrum(spectrum, all_rows, opts, mask, label=f"{path.parent.name}/{path.name}", star=star)
+    result = preprocess_spectrum(spectrum, all_rows, opts, mask, label=f"{path.parent.name}/{path.name}", star=star,
+                                 bad_orders=bad_orders)
     from .error_check import check_errors
 
     message = check_errors(result, all_rows, f"{path.parent.name}/{path.name}", scatter_errors)

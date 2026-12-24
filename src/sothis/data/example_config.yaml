@@ -55,6 +55,7 @@ analyse:                   # preprocess -> merge -> model -> CCF -> plot
   cut_tellurics: false     # true: locate_telluric_lines on the star, then cut those lines in preprocess
   subtract_star_lines: false  # true: fit the star's leftover lines to every spectrum and subtract them (tested in L and M)
   check_wavelengths: true     # L and M: check the wavelengths with the telluric lines and correct wrong pieces
+  leave_out_bad_orders: true  # L and M: leave out orders where the star has almost no light or the errors are far too small
   errors: extracted           # or scatter: rescale the errors of every spectrum to the real scatter of its flux
   all_rows_frame: system   # all rows: system = barycentric + systemic correction only (blind search; CCF peak at 0 = star)
                            #           planet = also the first planet's RV (as for the planet spectra)
