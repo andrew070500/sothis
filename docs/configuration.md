@@ -204,7 +204,7 @@ analyse:
 | `err_weight` | `true` | also weight chunks by their noise |
 | `anti_SNR` | `true` | S/N from the anti spectrum instead of the CCF wings |
 | `night_weights` | `equal` | planet spectra only: `equal` (every observation counts the same) or `snr` (H2O and CO: each observation by its own S/N squared; other species: by its S/N in the H2O reference). `snr` also raises noise peaks, because it favours the nights where the noise happens to peak. Rerun ccf with `--force` after changing it |
-| `noise` | `largest` | planet spectra only: `largest` (the larger of the scatter on the other side of the star and in the wings of the planet's CCF, after subtracting the model's own side peaks) or `anti` (the previous definition: only the other side for H2O and CO, only the cleaned wings for other species). Rerun ccf with `--force` after changing it |
+| `noise` | `auto` | planet spectra only: `auto` (H2O and CO in beta Pic b: only the scatter on the other side of the star, because with such strong signals the wings can still hold signal; every other molecule, and every molecule in the other planets: `largest`), `largest` (the larger of the scatter on the other side of the star and in the wings of the planet's CCF, after subtracting the model's own side peaks) or `anti` (the previous definition: only the other side for H2O and CO, only the cleaned wings for other species). Rerun ccf with `--force` after changing it |
 | `workers` | `SOTHIS_PROCESSES`, else all cores | all rows only: parallel processes |
 | `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
 | `center_row` | `0` | all rows only: row offset of the star |

@@ -76,6 +76,6 @@ analyse:                   # preprocess -> merge -> model -> CCF -> plot
   preprocess_options: {}   # std_treshold (4), peak_width (2), crop_nm (0.8)
   merge_options: {}        # chunk_gap (1000)
   ccf_options: {}          # min_rv (0.5), vel_linspace ([-300, 300, 601]), err_weight (true), anti_SNR (true),
-                           # night_weights (equal | snr), noise (largest | anti);
+                           # night_weights (equal | snr), noise (auto | largest | anti);
                            # all_rows only: workers, pixel_scale_arcsec (0.056), center_row (0), map_weights (equal | sensitivity | likelihood | snr)
   show: false

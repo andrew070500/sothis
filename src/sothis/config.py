@@ -84,7 +84,7 @@ CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR", "night_weight
                "workers", "pixel_scale_arcsec", "center_row", "map_weights")  # last four: all_rows only
 ERRORS = ("extracted", "scatter")
 NIGHT_WEIGHTS = ("equal", "snr")
-NOISE = ("largest", "anti")
+NOISE = ("auto", "largest", "anti")
 MAP_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
 SPECTRA_MODES = ("auto", "planets", "all_rows", "both")
 _OLD_ANALYSE_KEYS = ("spectrum", "species", "model_folder", "star_spectrum", "reference_model")
@@ -243,7 +243,7 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         raise ConfigError(f"analyse.errors must be one of {ERRORS}")
     if ccf_options.get("night_weights", "equal") not in NIGHT_WEIGHTS:
         raise ConfigError(f"analyse.ccf_options.night_weights must be one of {NIGHT_WEIGHTS}")
-    if ccf_options.get("noise", "largest") not in NOISE:
+    if ccf_options.get("noise", "auto") not in NOISE:
         raise ConfigError(f"analyse.ccf_options.noise must be one of {NOISE}")
 
     names = data.get("planet_names")

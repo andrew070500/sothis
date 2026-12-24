@@ -20,9 +20,9 @@ def tables(model, factors, seed):
     return pd.concat([night_table([(f, model)], seed + i, n) for i, (n, f) in enumerate(zip(NIGHTS, factors))], axis=1)
 
 
-def ccf(planet, other, model, species=("H2O",), **kw):
+def ccf(planet, other, model, species=("H2O",), name="x", **kw):
     with contextlib.redirect_stdout(io.StringIO()):
-        return W.run_weighted_ccf(planet.copy(), model.copy(), planet="x", species=list(species), vmr="1", model_path="m",
+        return W.run_weighted_ccf(planet.copy(), model.copy(), planet=name, species=list(species), vmr="1", model_path="m",
                                   exotic_mol=not {"H2O", "CO"} & set(species), rv_min=0, velocities=V, subtract=[],
                                   anti_spectra=other.copy(), **kw)
 
@@ -58,6 +58,27 @@ def test_other_species_get_the_real_other_side():
     out = ccf(planet, other, model, species=("CH4",), reference_weights=reference, night_weights="equal", noise="largest")
     assert out["anti_ccf_snr"] > 5  # what is on the other side is shown, not hidden
     assert {"velocity", "ccf", "anti_ccf", "auto_ccf", "noise"} <= set(out["ccf_df"])
+
+
+@pytest.mark.parametrize("name, species, expected", [
+    ("bet Pic b", ["H2O"], "other side"), ("beta Pic b", ["CO"], "other side"), ("bet Pic b", ["H2O", "CO"], "other side"),
+    ("bet Pic b", ["NH3"], "largest"), ("bet Pic b", ["13CO"], "largest"), ("bet Pic b", ["H2O", "NH3"], "largest"),
+    ("bet Pic c", ["H2O"], "largest"), ("bet Pic d", ["CO"], "largest"), ("x", ["H2O"], "largest")])
+def test_where_the_noise_comes_from(name, species, expected):
+    assert W.noise_choice("auto", name, species) == expected
+    assert W.noise_choice("largest", name, species) == "largest" and W.noise_choice("anti", name, species) == "anti"
+
+
+@pytest.mark.parametrize("name, wings_count", [("bet Pic b", False), ("bet Pic c", True)])
+def test_auto_noise(name, wings_count):
+    model = template(1)
+    planet, other = tables(model, (0.3,) * 3, 10), tables(model, (0,) * 3, 20) * 1.0
+    wings = np.abs(V) > W.peak_kms + 30
+    out = {n: ccf(planet, other, model, name=name, night_weights="equal", noise=n)["ccf_df"] for n in ("auto", "largest")}
+    same = out["largest"]["noise"].iloc[0]
+    other_side = np.std(out["auto"]["anti_ccf"][wings].to_numpy())
+    assert out["auto"]["noise"].iloc[0] == pytest.approx(same if wings_count else other_side)
+    assert np.allclose(out["auto"]["ccf"], out["largest"]["ccf"])
 
 
 def test_cleaned_wings():

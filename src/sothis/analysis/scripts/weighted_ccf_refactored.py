@@ -315,6 +315,19 @@ def combine_nights(w_dict, night_weights, velocities, wings):
     return total
 
 
+# planet -> molecules whose noise is the other side of the star only (``noise="auto"``): their
+# signal is so strong that what is left in the cleaned wings can still be signal, not noise
+OTHER_SIDE_ONLY = {"bet pic b": {"H2O", "CO"}}
+
+
+def noise_choice(noise, planet, species):
+    """``"largest"``, ``"other side"`` or ``"anti"`` for one planet and one template's molecules."""
+    if noise != "auto":
+        return noise
+    strong = OTHER_SIDE_ONLY.get(str(planet).strip().lower().replace("beta ", "bet "), set())
+    return "other side" if species and set(species) <= strong else "largest"
+
+
 def largest_noise(ccf, other_side, autocorrelation, velocities, wings):
     """The larger of the scatter on the other side of the star and in the cleaned wings of the CCF.
 
@@ -361,9 +374,10 @@ def run_weighted_ccf(
 
     ``night_weights`` is ``"equal"`` (every observation counts the same) or ``"snr"`` (own S/N
     squared for H2O and CO, the S/N of the H2O reference for other species; this raises noise
-    peaks too). ``noise`` is ``"largest"`` (see :func:`largest_noise`) or ``"anti"`` (other side
-    of the star; for species other than H2O and CO the CCF minus its scaled autocorrelation).
-    The command line and SOTHIS use equal and largest by default.
+    peaks too). ``noise`` is ``"largest"`` (see :func:`largest_noise`), ``"auto"`` (the same,
+    but only the other side of the star for the molecules in ``OTHER_SIDE_ONLY``) or ``"anti"``
+    (other side of the star; for species other than H2O and CO the CCF minus its scaled
+    autocorrelation). The command line and SOTHIS use equal and auto by default.
 
     ``frame`` is ``"planet"`` (default; spectra corrected for the planet's
     radial velocity, chunks with too little planet RV change skipped via
@@ -433,7 +447,8 @@ def run_weighted_ccf(
         anti_w_dict = compute_ccfs(anti_spectra, anti_errors, anti_chunk_labels, chunk_contrast_models, velocities, err_weight)
     # copies of the chunk CCFs: the dictionaries are rescaled below
     chunk_ccfs = {"planet": dict(w_dict)}
-    use_largest_noise = noise == "largest"  # "noise" is reused below
+    noise_from = noise_choice(noise, planet, species)  # "noise" is reused below
+    use_largest_noise = noise_from != "anti"
     if use_largest_noise:
         chunk_ccfs["auto"] = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True)
         if anti_w_dict is not None:
@@ -678,6 +693,8 @@ def run_weighted_ccf(
         parts = {k: combine_nights(d, weight_of_night, velocities, wings) for k, d in chunk_ccfs.items()}
         ccf = parts["planet"]
         noise_sigma, scale = largest_noise(ccf, parts.get("anti"), parts["auto"], velocities, wings)
+        if noise_from == "other side" and "anti" in parts:
+            noise_sigma = float(parts["anti"][wings].std())
         inside = ccf[peak_in]
         ccf_peak = inside.max() if inside.max() > np.abs(inside.min()) else inside.min()
         ccf_snr = ccf_peak / noise_sigma
@@ -758,7 +775,7 @@ def main():
             "night_weights", type=str, default="equal", help="Weight of each observation: 'equal', or 'snr' (own S/N squared, or the S/N of the H2O reference for species other than H2O and CO)."
         )
         FancyArg(
-            "noise", type=str, default="largest", help="'largest': the larger of the other side of the star and the wings of the CCF without the molecule's own side peaks. 'anti': the previous definition."
+            "noise", type=str, default="auto", help="'auto': 'largest', but only the other side of the star for H2O and CO in beta Pic b. 'largest': the larger of the other side of the star and the wings of the CCF without the molecule's own side peaks. 'anti': the previous definition."
         )
         # for molecules subtraction
         FancyArg(
@@ -773,7 +790,7 @@ def main():
     file_or_folder, MODEL, PLANET, RV_MIN, VEL_LINSPACE, WEIGHT, ANTI_SNR, NIGHT_WEIGHTS, NOISE, SUBTRACT, SHOW = FancyArg.get()
 
     assert NIGHT_WEIGHTS in ('equal', 'snr'), f"night_weights must be equal or snr, not {cstr(NIGHT_WEIGHTS):r}"
-    assert NOISE in ('largest', 'anti'), f"noise must be largest or anti, not {cstr(NOISE):r}"
+    assert NOISE in ('auto', 'largest', 'anti'), f"noise must be auto, largest or anti, not {cstr(NOISE):r}"
 
     assert os.path.exists(file_or_folder), f"Path {cstr(file_or_folder):r} not found!"
     assert os.path.isfile(MODEL), f"Model file {cstr(MODEL):r} not found!"
