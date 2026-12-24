@@ -58,7 +58,7 @@ def test_all_rows_file_holds_the_scatter(tmp_path):
     psf = np.array([0, 0, 1.0, 0, 0])  # only the central row counts
     star = {"wave": np.linspace(2100, 2110, n_pix), "order": np.arange(n_pix), "spec": np.full(n_pix, 2.0), "chunk": 100,
             "rows": np.arange(-2, 3), "half": 2, "psfs": [lambda r: psf, lambda r: psf]}
-    worker.write_all_rows({"o": {"nod": "A", "restore_row_scale": False}, "star": star, "product": tmp_path, "outdir": tmp_path})
+    worker.write_all_rows({"o": {"nod": "A", "restore_row_scale": False}, "star": {"A": star}, "product": tmp_path, "outdir": tmp_path})
     spectrum, all_rows = read_extracted(tmp_path / worker.ALL_ROWS_FILE)
     assert all_rows and list(spectrum.columns) == ["wavelength", "flux", "error", "wok", "rho_px", "additional_error"]
     row = spectrum[spectrum["rho_px"] == 3]  # rho = centre - row

@@ -53,6 +53,8 @@ applied to each. `name` cannot be combined with a pattern.
 |---|---|---|
 | `python` | | the Python interpreter of the environment where pycrires is installed |
 | `extraction` | follows `extract.extraction` | `planets`, `all_rows` or `both` |
+| `nod` | `AB` | nod positions to use: `AB` reduces both and combines them at the end (weights 1/error²), `A` or `B` uses one. A night that was reduced with nod A only keeps its finished steps; the steps of nod B are added and the final files are written again |
+| `processes` | `0` | parallel processes of the first wavelength correction; `0` takes `SOTHIS_PROCESSES`, else half of the cores |
 
 Other worker options and their defaults are in `DEFAULTS` in
 `src/sothis/adapters/pycrires/worker.py`.

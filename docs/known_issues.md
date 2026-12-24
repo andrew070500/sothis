@@ -96,6 +96,17 @@ is on the other side, older `postavg_planet_spectrum_bgsub_nomodel_<c>.dat` file
 hold the opposite side, and the `_anti_` files hold planet c. Swap the two files,
 or extract planet c again. beta Pic b, beta Pic d and the all-rows files are not affected.
 
+## K band: only one nod position was used (fixed 2026-12-24)
+
+The K/H/J reduction used nod A only, so half of the exposures were left out.
+Both nod positions are now reduced and combined (`pycrires: nod: AB`). The first
+wavelength correction, which compares every slit row of every exposure with the
+telluric model, runs in parallel and gives the same result as pycrires.
+Running `sothis reduce` again on a night that was finished with nod A adds
+the steps of nod B and writes the final spectra again. The old spectra are
+overwritten: copy them first if you want to keep them, or set `nod: A` to
+leave the night as it is.
+
 ## K band: fixed limit on the errors removed (2026-12-23)
 
 The CCF used to drop every K-band pixel with an error below 9e-6. Next to the

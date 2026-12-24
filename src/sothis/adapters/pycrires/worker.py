@@ -26,7 +26,11 @@ Differences from pipeline_KHJ.py (numerics otherwise unchanged):
     applies a pass twice to the same files;
   * whereistheplanet draws random orbit samples, so the planet separation (and
     so the spectra) changed slightly from run to run. The draw is now seeded
-    and the separations used are saved in ``planet_separations.json``.
+    and the separations used are saved in ``planet_separations.json``;
+  * both nod positions are used (option ``nod: AB``); pipeline_KHJ.py used nod A
+    only, half of the exposures;
+  * the first wavelength pass runs its rows in parallel (wavelength_pass.py),
+    with the same result as pycrires.
 """
 
 from __future__ import annotations
@@ -42,7 +46,8 @@ from pathlib import Path
 import numpy as np
 
 DEFAULTS = {
-    "nod": "A",
+    "nod": "AB",                  # AB = both nod positions, combined at the end; A or B = one of them
+    "processes": 0,               # parallel processes of the first wavelength pass; 0 = SOTHIS_PROCESSES, else half of the cores
     "verbose": True,
     "extraction_1d": False,       # obs_nodding extraction_required
     "pwv": 1.0,                   # run_skycalc
@@ -110,14 +115,27 @@ def _nodding(p, o):
         p.obs_nodding_irregular(unique_pairs=False, **kw)
 
 
-def _wavecal(p, o):
+def nods(o) -> list[str]:
+    """Nod positions to reduce, from the option ``nod`` (AB, A or B)."""
+    chosen = str(o["nod"]).upper()
+    if chosen not in ("A", "B", "AB"):
+        raise SystemExit(f"nod must be AB, A or B, not {o['nod']!r}")
+    return list(chosen)
+
+
+def _processes(o) -> int:
+    """Number of parallel processes for the first wavelength pass."""
+    return int(o["processes"]) or int(os.environ.get("SOTHIS_PROCESSES", 0)) or max(1, (os.cpu_count() or 2) // 2)
+
+
+def _wavecal(p, o, nod: str):
     """The three wavelength-correction passes as one step (first pass restarts from fit_gaussian)."""
-    nod = o["nod"]
     acc = list(o["wavecal_accuracy"])
     # Pass 1 starts again from fit_gaussian and rewrites every file, so the
     # later in-place passes never see a file that was already corrected.
-    p.correct_wavelengths_2d(nod_ab=nod, input_folder="fit_gaussian", collapse_spatially=False,
-                             collapse_exposures=False, create_plots=True, accuracy=acc[0])
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from wavelength_pass import correct_rows
+    correct_rows(p, nod, accuracy=acc[0], processes=_processes(o), say=say)
     for a in acc[1:]:
         p.correct_wavelengths_2d(nod_ab=nod, input_folder="correct_wavelengths_2d",
                                  collapse_spatially=True, collapse_exposures=True, accuracy=a)
@@ -159,19 +177,14 @@ def common_trace_orders(folder: Path) -> list[str]:
     return messages
 
 
-def build_steps(o, ctx):
-    """All resumable steps of the night, as (name, function of the Pipeline) pairs."""
-    nod = o["nod"]
-    steps = list(_calibration_steps(o))
-    steps += [
-        ("obs_nodding", lambda p: _nodding(p, o)),
-        ("run_skycalc", lambda p: p.run_skycalc(pwv=float(o["pwv"]))),
-        ("plot_spectra", lambda p: p.plot_spectra(nod_ab=nod, telluric=True, corrected=False, file_id=0)),
+def _nod_steps(o, ctx, nod: str):
+    """(name, function) pairs that turn the obs_nodding images of one nod position into cleaned 2D spectra."""
+    return [
         ("custom_extract_2d", lambda p: (common_trace_orders(Path("product") / "obs_nodding"),
                                          p.custom_extract_2d(nod_ab=nod, max_separation=float(o["max_separation"])))),
         ("fit_gaussian", lambda p: p.fit_gaussian(nod_ab=nod, extraction_input="custom_extract_2d")),
-        ("correct_wavelengths_2d", lambda p: _wavecal(p, o)),
-        ("star_spectrum", lambda p: write_star(ctx)),
+        ("correct_wavelengths_2d", lambda p: _wavecal(p, o, nod)),
+        ("star_spectrum", lambda p: write_star(ctx, [nod])),
         ("remove_starlight", lambda p: p.remove_starlight(
             nod_ab=nod, input_folder="correct_wavelengths_2d",
             lp_window_length=int(o["starlight_window"]),
@@ -179,11 +192,52 @@ def build_steps(o, ctx):
             svd_broadening_kernel=bool(o["svd_broadening_kernel"]))),
         ("remove_systematics", lambda p: p.remove_systematics(
             nod_ab=nod, n_modes=int(o["n_modes"]), input_folder="remove_starlight",
-            normalize=True, exclude_rows=planet_rows(ctx) if o["exclude_planet_rows"] else None)),
+            normalize=True, exclude_rows=planet_rows(ctx, nod) if o["exclude_planet_rows"] else None)),
+    ]
+
+
+def build_steps(o, ctx):
+    """All resumable steps of the night, as (name, function of the Pipeline) pairs.
+
+    The steps of the second nod position come after those of the first, so a night that was
+    reduced with one nod keeps its finished steps.
+    """
+    first, *others = nods(o)
+    steps = list(_calibration_steps(o))
+    steps += [
+        ("obs_nodding", lambda p: _nodding(p, o)),
+        ("run_skycalc", lambda p: p.run_skycalc(pwv=float(o["pwv"]))),
+        ("plot_spectra", lambda p: p.plot_spectra(nod_ab=first, telluric=True, corrected=False, file_id=0)),
+    ]
+    steps += _nod_steps(o, ctx, first)
+    for nod in others:
+        # the star spectrum of the second nod alone is not needed: both are combined at the end
+        steps += [(f"{name}_nod_{nod}", f) for name, f in _nod_steps(o, ctx, nod) if name != "star_spectrum"]
+    if others:
+        steps.append(("star_spectrum_combined", lambda p: write_star(ctx)))
+    steps += [
         ("planet_spectra", lambda p: write_planets(ctx)),
         ("all_rows_spectra", lambda p: write_all_rows(ctx)),
     ]
     return steps
+
+
+def nod_changed(state: Path, o) -> None:
+    """Remove the markers that no longer hold when the option ``nod`` differs from the last run of this night.
+
+    The final files are always written again. The 2D steps are kept, unless the first nod
+    position is another one. Nights without a record were reduced with nod A.
+    """
+    record, now = state / "nod", "".join(nods(o))
+    before = record.read_text().strip() if record.exists() else "A"
+    if before != now:
+        final = ("star_spectrum", "star_spectrum_combined", "planet_spectra", "all_rows_spectra")
+        two_d = tuple(name for name, _ in _nod_steps(o, {}, "A"))
+        for f in state.glob("*.done"):
+            name = f.stem.split("_", 1)[1]
+            if name in final or (before[0] != now[0] and name.split("_nod_")[0] in two_d):
+                f.unlink()
+    record.write_text(now + "\n")
 
 
 def enabled(name: str, o) -> bool:
@@ -257,11 +311,11 @@ def separations_px(ctx) -> list[float]:
     return ctx["sep_px"]
 
 
-def planet_rows(ctx) -> list[int]:
+def planet_rows(ctx, nod: str) -> list[int]:
     """Rows around each planet, as pipeline_KHJ.py computed them for exclude_rows."""
     from astropy.io import fits
 
-    first = sorted((ctx["product"] / "remove_starlight").glob(f"*_{ctx['o']['nod']}_*.fits"))[0]
+    first = sorted((ctx["product"] / "remove_starlight").glob(f"*_{nod}_*.fits"))[0]
     total_rows = fits.getdata(first, "SPEC").shape[2]
     rows = []
     for sep in separations_px(ctx):
@@ -281,10 +335,10 @@ def _fits_files(folder: Path, nod: str) -> list[Path]:
     return files
 
 
-def stellar_model(ctx) -> dict:
-    """Weighted-mean stellar spectrum of the central rows and its empirical PSF per chunk."""
-    if "star" in ctx:
-        return ctx["star"]
+def stellar_model(ctx, nod: str) -> dict:
+    """Weighted-mean stellar spectrum of the central rows of one nod position and its empirical PSF per chunk."""
+    if nod in ctx.setdefault("star", {}):
+        return ctx["star"][nod]
     from astropy.io import fits
     from scipy.interpolate import make_interp_spline
 
@@ -292,8 +346,8 @@ def stellar_model(ctx) -> dict:
     n_rows = int(o["n_psf_rows"])
     half = n_rows // 2
     chunk = int(o["chunk_size"])
-    files = _fits_files(ctx["product"] / "correct_wavelengths_2d", o["nod"])
-    say(f"stellar spectrum from {len(files)} files")
+    files = _fits_files(ctx["product"] / "correct_wavelengths_2d", nod)
+    say(f"nod {nod}: stellar spectrum from {len(files)} files")
     all_spec, all_err, ref_wave = [], [], None
     for i, f in enumerate(files):
         with fits.open(f, memmap=False) as hdu:
@@ -330,16 +384,79 @@ def stellar_model(ctx) -> dict:
         psfs.append(spline)
         star[sl] = psf @ spec[:, sl]
         star_err[sl] = np.sqrt((psf**2) @ (err[:, sl] ** 2))
-    ctx["star"] = dict(wave=ref_wave[0, :], spec=star, err=star_err, psfs=psfs,
-                       order=order, rows=rows, half=half, chunk=chunk)
-    return ctx["star"]
+    ctx["star"][nod] = dict(wave=ref_wave[0, :], spec=star, err=star_err, psfs=psfs,
+                            order=order, rows=rows, half=half, chunk=chunk,
+                            piece=order // all_spec.shape[-1])  # detector and order of every pixel
+    return ctx["star"][nod]
 
 
-def write_star(ctx) -> None:
-    """Write the stellar spectrum to ``<outdir>/star.dat`` (wavelength, flux, error)."""
+# ----------------------------------------------------------------------------
+# combining the nod positions
+
+def on_wavelengths_of(target: dict, source: dict, values: np.ndarray) -> np.ndarray:
+    """``values`` (..., pixels) of the ``source`` nod, interpolated to the wavelengths of the ``target`` nod.
+
+    Every detector and order of the target takes the piece of the source that overlaps
+    most with it. Pixels outside that piece are NaN.
+    """
+    out = np.full(values.shape[:-1] + (len(target["wave"]),), np.nan)
+    limits = {p: (w.min(), w.max()) for p in np.unique(source["piece"])
+              for w in [source["wave"][source["piece"] == p]]}
+    flat, result = values.reshape(-1, values.shape[-1]), out.reshape(-1, out.shape[-1])
+    for piece in np.unique(target["piece"]):
+        here = np.flatnonzero(target["piece"] == piece)
+        w = target["wave"][here]
+        overlap = {p: min(hi, w.max()) - max(lo, w.min()) for p, (lo, hi) in limits.items()}
+        best = max(overlap, key=overlap.get)
+        if overlap[best] <= 0:
+            continue
+        there = np.flatnonzero(source["piece"] == best)
+        x = source["wave"][there]
+        right = np.clip(np.searchsorted(x, w), 1, len(x) - 1)
+        f = (w - x[right - 1]) / (x[right] - x[right - 1])
+        inside = (w >= x[0]) & (w <= x[-1])
+        a, b = flat[:, there[right - 1]], flat[:, there[right]]
+        result[:, here] = np.where(inside, a * (1 - f) + b * f, np.nan)
+    return out
+
+
+def combine(parts: list[tuple]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Weighted mean (weights 1/error^2) of (flux, error, scatter error) of the nod positions, on one wavelength grid.
+
+    With one nod its values are returned unchanged. A pixel that one nod does not have
+    comes from the other alone. The scatter error is propagated with the same weights.
+    """
+    if len(parts) == 1:
+        return parts[0]
+    flux, err, err2 = (np.array([p[i] for p in parts], float) for i in range(3))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        good = np.isfinite(flux) & np.isfinite(err) & (err != 0)
+        w = np.where(good, 1.0 / np.where(good, err, 1.0) ** 2, 0.0)
+        total = w.sum(axis=0)
+        mean = (w * np.where(good, flux, 0.0)).sum(axis=0) / total
+        scatter = np.sqrt((w**2 * np.where(good, err2, 0.0) ** 2).sum(axis=0)) / total
+        error = np.where(total > 0, np.sqrt(1.0 / total), np.nan)
+    return mean, error, np.where(total > 0, scatter, np.nan)
+
+
+def write_star(ctx, use: list[str] | None = None) -> None:
+    """Write the stellar spectrum to ``<outdir>/star.dat`` (wavelength, flux, error).
+
+    With two nod positions it is their weighted mean on the wavelengths of the first, after
+    scaling the second to the flux level of the first.
+    """
     import pandas as pd
 
-    s = stellar_model(ctx)
+    models = [stellar_model(ctx, nod) for nod in (use or nods(ctx["o"]))]
+    s = dict(models[0])
+    if len(models) > 1:
+        parts = [(s["spec"], s["err"], s["err"])]
+        for m in models[1:]:
+            flux, err = on_wavelengths_of(s, m, np.array([m["spec"], m["err"]]))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                level = np.nanmedian(s["spec"] / flux)
+            parts.append((flux * level, err * level, err * level))
+        s["spec"], s["err"], _ = combine(parts)
     out = ctx["outdir"] / "star.dat"
     pd.DataFrame(np.column_stack((s["wave"], s["spec"], s["err"]))).to_csv(
         out, index=False, header=False, sep=" ")
@@ -397,13 +514,15 @@ def systematics_removed(ctx, path: Path) -> tuple[np.ndarray, np.ndarray]:
     return spec, err
 
 
-def write_planets(ctx) -> None:
-    """Extract and write the planet and anti-planet spectra (``postavg_planet_spectrum_bgsub[_anti]_nomodel_<i>.dat``) and/or the all-rows file."""
-    o = ctx["o"]
-    s = stellar_model(ctx)
+def planet_spectra(ctx, nod: str) -> dict[tuple[int, str], tuple]:
+    """Planet and anti-planet spectra of one nod position, divided by its star.
+
+    Returns (flux, error, scatter between the exposures) for every (planet index, "" or "anti_").
+    """
+    s = stellar_model(ctx, nod)
     seps = separations_px(ctx)
-    files = _fits_files(ctx["product"] / "remove_systematics", o["nod"])
-    say(f"planet spectra from {len(files)} files, separations {np.round(seps, 2).tolist()} px")
+    files = _fits_files(ctx["product"] / "remove_systematics", nod)
+    say(f"nod {nod}: planet spectra from {len(files)} files, separations {np.round(seps, 2).tolist()} px")
     n_pix, n_pl, chunk, rows = len(s["wave"]), len(seps), s["chunk"], s["rows"]
     half = s["half"]
     shape = (len(files), n_pix, n_pl)
@@ -436,6 +555,7 @@ def write_planets(ctx) -> None:
                 an_err[j, sl, k] = np.sqrt((anti_psf**2) @ (err[an_rows, sl] ** 2))
 
     n_rows = 2 * half + 1
+    out = {}
     for k in range(n_pl):
         for prefix, fs, es in (("", pl_spec, pl_err), ("anti_", an_spec, an_err)):
             w = 1.0 / (es[:, :, k] ** 2)
@@ -443,8 +563,19 @@ def write_planets(ctx) -> None:
             err = np.sqrt(1.0 / np.sum(w, axis=0))
             # as in pipeline_KHJ.py: scatter over exposures / sqrt(number of rows)
             err2 = np.std(fs[:, :, k], axis=0) / np.sqrt(n_rows)
-            _save(ctx["outdir"] / f"postavg_planet_spectrum_bgsub_{prefix}nomodel_{k}.dat",
-                  s["wave"], mean / s["spec"], err / s["spec"], err2 / s["spec"])
+            out[k, prefix] = (mean / s["spec"], err / s["spec"], err2 / s["spec"])
+    return out
+
+
+def write_planets(ctx) -> None:
+    """Write the planet and anti-planet spectra, all nod positions combined (``postavg_planet_spectrum_bgsub[_anti]_nomodel_<i>.dat``)."""
+    first, *others = nods(ctx["o"])
+    s = stellar_model(ctx, first)
+    spectra = planet_spectra(ctx, first)
+    more = [(stellar_model(ctx, nod), planet_spectra(ctx, nod)) for nod in others]
+    for (k, prefix), own in spectra.items():
+        parts = [own] + [tuple(on_wavelengths_of(s, m, np.array(x[k, prefix]))) for m, x in more]
+        _save(ctx["outdir"] / f"postavg_planet_spectrum_bgsub_{prefix}nomodel_{k}.dat", s["wave"], *combine(parts))
 
 
 # ----------------------------------------------------------------------------
@@ -453,30 +584,21 @@ def write_planets(ctx) -> None:
 ALL_ROWS_FILE = "postavg_spectra_all_rows_bgsub_nomodel.dat"
 
 
-def write_all_rows(ctx) -> None:
-    """One optimal extraction per slit row, same method as the planet extraction.
+def row_spectra(ctx, nod: str) -> tuple[np.ndarray, tuple]:
+    """One optimal extraction per slit row of one nod position, divided by its star.
 
-    Output, in the format PSF_subtraction_all_rows.py writes for L/M data: one
-    file, columns wave, flux/star, error/star, wok, rho_px, scatter/star (scatter
-    between the exposures, the same "additional error" as in the planet files). rho_px is the signed
-    offset of the row from the star, with the same sign as the planet
-    separations (planet i sits at rho = +separation). The anti-spectrum of row
-    +rho is the row at -rho, so wok is computed from that mirror row (0 when the
-    mirror row is missing). Bins without data stay NaN, so every row has the
-    same wavelength grid.
+    Returns the offsets of the rows from the star and (flux, error, scatter between the exposures), each (rows, pixels).
     """
     from astropy.io import fits
-    import pandas as pd
 
-    o = ctx["o"]
-    s = stellar_model(ctx)
-    files = _fits_files(ctx["product"] / "remove_systematics", o["nod"])
+    s = stellar_model(ctx, nod)
+    files = _fits_files(ctx["product"] / "remove_systematics", nod)
     n_pix, chunk, rows, half = len(s["wave"]), s["chunk"], s["rows"], s["half"]
     with fits.open(files[0], memmap=False) as hdu:
         total_rows = hdu["SPEC"].data.shape[2]
     centre = (total_rows - 1) / 2
     row_ids = np.arange(half, total_rows - half)  # rows whose 5-row window fits in the slit
-    say(f"all-rows extraction: {len(row_ids)} rows x {len(files)} files")
+    say(f"nod {nod}: all-rows extraction: {len(row_ids)} rows x {len(files)} files")
     # A PSF centred on a pixel row: the same spline per chunk as for the star.
     psfs = []
     for i in range(0, n_pix, chunk):
@@ -506,7 +628,34 @@ def write_all_rows(ctx) -> None:
         mean = fsum / wsum / s["spec"]
         err = np.where(wsum > 0, np.sqrt(1.0 / wsum), np.nan) / np.abs(s["spec"])
         err2 = np.std(exposures, axis=0, dtype=float) / np.sqrt(2 * half + 1) / np.abs(s["spec"])  # as for the planets
-    rho = centre - row_ids
+    return centre - row_ids, (mean, err, err2)
+
+
+def write_all_rows(ctx) -> None:
+    """One optimal extraction per slit row, same method as the planet extraction.
+
+    Output, in the format PSF_subtraction_all_rows.py writes for L/M data: one
+    file, columns wave, flux/star, error/star, wok, rho_px, scatter/star (scatter
+    between the exposures, the same "additional error" as in the planet files). rho_px is the signed
+    offset of the row from the star, with the same sign as the planet
+    separations (planet i sits at rho = +separation). The anti-spectrum of row
+    +rho is the row at -rho, so wok is computed from that mirror row (0 when the
+    mirror row is missing). Bins without data stay NaN, so every row has the
+    same wavelength grid.
+    """
+    import pandas as pd
+
+    first, *others = nods(ctx["o"])
+    s = stellar_model(ctx, first)
+    n_pix = len(s["wave"])
+    rho, own = row_spectra(ctx, first)
+    parts = [own]
+    for nod in others:
+        other_rho, x = row_spectra(ctx, nod)
+        if not np.array_equal(rho, other_rho):
+            raise SystemExit(f"nod {first} and nod {nod} have different slit rows")
+        parts.append(tuple(on_wavelengths_of(s, stellar_model(ctx, nod), np.array(x))))
+    mean, err, err2 = combine(parts)
     index = {float(r): k for k, r in enumerate(rho)}
     blocks = []
     for k, r in enumerate(rho):
@@ -563,6 +712,7 @@ def main(argv=None) -> int:
         raise SystemExit(f"extraction must be planets, all_rows or both, not {o['extraction']!r}")
     steps = [(n, f) for n, f in steps if enabled(n, o)]
     names = [n for n, _ in steps]
+    nod_changed(state, o)
     todo = [(n, f) for n, f in steps if not marker[n].exists()]
     (state / "total").write_text(f"{len(names)}\n")  # read by `sothis status`
     if not todo:
