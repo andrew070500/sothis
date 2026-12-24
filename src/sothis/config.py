@@ -80,8 +80,11 @@ class ExtractConfig:
 PREPROCESS_OPTIONS = ("std_treshold", "peak_width", "crop_nm", "chunk_gap", "min_points")
 MERGE_OPTIONS = ("chunk_gap",)
 MODEL_OPTIONS = ("wl_range", "T_int", "radius", "log_g", "k_IR", "rot", "epsilon", "star_file")
-CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR",
+CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR", "night_weights", "noise",
                "workers", "pixel_scale_arcsec", "center_row", "map_weights")  # last four: all_rows only
+ERRORS = ("extracted", "scatter")
+NIGHT_WEIGHTS = ("equal", "snr")
+NOISE = ("largest", "anti")
 MAP_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
 SPECTRA_MODES = ("auto", "planets", "all_rows", "both")
 _OLD_ANALYSE_KEYS = ("spectrum", "species", "model_folder", "star_spectrum", "reference_model")
@@ -121,6 +124,8 @@ class AnalyseConfig:
     planet_names: list[str] | None = None
     cut_tellurics: bool = False  # needs locate_telluric_lines on the star first
     subtract_star_lines: bool = False  # fit and subtract the star's leftover lines in preprocess
+    check_wavelengths: bool = True  # L and M: check the wavelengths with the telluric lines, correct wrong pieces
+    errors: str = "extracted"  # extracted, or scatter: one factor per spectrum so that errors match the scatter of the flux
     # velocity frame for all-rows spectra: system (barycentric + systemic only,
     # blind search: CCF peak at 0 = star, elsewhere = planet) or planet
     all_rows_frame: str = "system"
@@ -233,6 +238,13 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
     ccf_options = options("ccf_options", CCF_OPTIONS)
     if ccf_options.get("map_weights", "equal") not in MAP_WEIGHTS:
         raise ConfigError(f"analyse.ccf_options.map_weights must be one of {MAP_WEIGHTS}")
+    errors = str(data.get("errors", "extracted"))
+    if errors not in ERRORS:
+        raise ConfigError(f"analyse.errors must be one of {ERRORS}")
+    if ccf_options.get("night_weights", "equal") not in NIGHT_WEIGHTS:
+        raise ConfigError(f"analyse.ccf_options.night_weights must be one of {NIGHT_WEIGHTS}")
+    if ccf_options.get("noise", "largest") not in NOISE:
+        raise ConfigError(f"analyse.ccf_options.noise must be one of {NOISE}")
 
     names = data.get("planet_names")
     if isinstance(names, str):
@@ -242,6 +254,8 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
         planet_names=[str(n) for n in names] if names else None,
         cut_tellurics=bool(data.get("cut_tellurics", False)),
         subtract_star_lines=bool(data.get("subtract_star_lines", False)),
+        check_wavelengths=bool(data.get("check_wavelengths", True)),
+        errors=errors,
         all_rows_frame=frame,
         all_rows_skip=[str(x) for x in (data.get("all_rows_skip") or [])],
         models=models,

@@ -203,8 +203,15 @@ def preprocess_file(
     star_folder: str | Path | None = None,
     cut_telluric: bool = False,
     subtract_star: bool = False,
+    corrections: list[dict] | None = None,
+    scatter_errors: bool = False,
 ) -> Path:
-    """Preprocess one postavg_*.dat in an observation folder <date>_<setting>; returns the csv path."""
+    """Preprocess one postavg_*.dat in an observation folder <date>_<setting>; returns the csv path.
+
+    ``corrections``: wavelength corrections of the night (see :mod:`sothis.analysis.wavelength_check`).
+    ``scatter_errors``: rescale the errors to the scatter of the flux (see :mod:`sothis.analysis.error_check`);
+    a warning is given in any case if they do not agree.
+    """
     path = Path(path)
     if path.suffix != ".dat":
         raise ValueError(f"{path.name}: expected a .dat file")
@@ -222,6 +229,16 @@ def preprocess_file(
             raise ValueError("subtract_star needs star_folder")
         star = read_star(find_star(star_folder, path.parent.name))
     result = preprocess_spectrum(spectrum, all_rows, opts, mask, label=f"{path.parent.name}/{path.name}", star=star)
+    from .error_check import check_errors
+
+    message = check_errors(result, all_rows, f"{path.parent.name}/{path.name}", scatter_errors)
+    if message:
+        log.warning("%s", message)
+    if corrections:
+        from .wavelength_check import corrected
+
+        # last: until here star, telluric mask and planet are on the same (uncorrected) wavelengths
+        result["wavelength"] = corrected(result["wavelength"].to_numpy(), corrections)
     out = output_path(path)
     result.to_csv(out, index=False)
     return out

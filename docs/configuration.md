@@ -133,6 +133,8 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order |
 | `cut_tellurics` | `false` | locate telluric lines in the stellar spectrum and cut them in preprocess |
 | `subtract_star_lines` | `false` | fit the star's own lines (star and Earth's atmosphere) to every spectrum and subtract them in preprocess, before the CCF. Tested in the L and M bands only. Rerun preprocess, merge and ccf with `--force` after changing it |
+| `check_wavelengths` | `true` | L and M nights: compare every piece of the star's spectrum (one detector and order) with the telluric model molecfit fitted that night. Pieces off by more than 6 km/s are corrected at the end of preprocess, for planet, anti and all rows, and listed in a warning and in `spectra/<night>/wavelength_check.json`. The extracted `.dat` files are not changed. Pieces with too few telluric lines are left as they are, unless most of the night is off. K, H and J nights reduced with pycrires: the star is compared with the sky model of the reduction, and a warning lists the parts that don't match; nothing is corrected |
+| `errors` | `extracted` | `extracted` (the errors that come with the spectra) or `scatter` (every spectrum's errors multiplied by one factor, so that they match the real scatter of its flux). With both, preprocess warns when scatter and errors differ by more than 1.5 times. The factor does not change the CCF of a night; it matters for likelihoods and retrievals. Rerun preprocess and merge with `--force` after changing it |
 | `all_rows_frame` | `system` | velocity frame for all-rows spectra: `system` (barycentric + systemic only) or `planet` |
 | `all_rows_skip` | `[]` | nights (`2025-09-30_K2148`) or bands (`K`) left out of the all-rows map only; the planet CCFs keep them |
 | `models` | | list of CCF templates, each a csv path (or `{file: ...}`) or `{species: [...], vmr: [...]}` to build. Each planet uses only its own models: a file whose name ends in `_planet-<x>` (e.g. `_planet-b`, `_planet-betPicc`) or whose entry has `planet: bet Pic c` is used for that planet only; untagged files for every planet; species/VMR entries are built once per planet; `options: {radius: 1.2}` on an entry overrides `model_options` for it |
@@ -201,6 +203,8 @@ analyse:
 | `vel_linspace` | `[-300, 300, 601]` | velocity grid in km/s (`numpy.linspace` arguments) |
 | `err_weight` | `true` | also weight chunks by their noise |
 | `anti_SNR` | `true` | S/N from the anti spectrum instead of the CCF wings |
+| `night_weights` | `equal` | planet spectra only: `equal` (every observation counts the same) or `snr` (H2O and CO: each observation by its own S/N squared; other species: by its S/N in the H2O reference). `snr` also raises noise peaks, because it favours the nights where the noise happens to peak. Rerun ccf with `--force` after changing it |
+| `noise` | `largest` | planet spectra only: `largest` (the larger of the scatter on the other side of the star and in the wings of the planet's CCF, after subtracting the model's own side peaks) or `anti` (the previous definition: only the other side for H2O and CO, only the cleaned wings for other species). Rerun ccf with `--force` after changing it |
 | `workers` | `SOTHIS_PROCESSES`, else all cores | all rows only: parallel processes |
 | `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
 | `center_row` | `0` | all rows only: row offset of the star |

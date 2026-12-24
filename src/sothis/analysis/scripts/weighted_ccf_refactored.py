@@ -292,6 +292,44 @@ def contrast_models(model, chunk_labels, planet, frame=None, model_path=""):
 
     return chunk_contrast_models
 
+def combine_nights(w_dict, night_weights, velocities, wings):
+    """One CCF from the chunk CCFs of ``w_dict``: chunks weighted by their information, nights by ``night_weights``.
+
+    A parabola fitted to the wings is removed from every night, as in :func:`run_weighted_ccf`.
+    """
+    total = np.zeros_like(velocities, dtype=float)
+    base = np.array([velocities**2, velocities, np.ones_like(velocities)], dtype=float).T
+    for night, night_weight in night_weights.items():
+        ccf, weight_sum = np.zeros_like(total), 0.0
+        for key, weight in w_dict.items():
+            label = key[: -len(".weight")]
+            if not key.endswith(".weight") or "_".join(label.split("_")[:2]) != night or not weight > 0:
+                continue
+            chunk = w_dict[f"{label}.ccfs"]
+            if np.isfinite(chunk).all():
+                ccf, weight_sum = ccf + weight * chunk, weight_sum + weight
+        if weight_sum > 0 and night_weight > 0:
+            ccf = ccf / weight_sum
+            fit = np.linalg.lstsq(base[wings], ccf[wings], rcond=None)[0]
+            total += night_weight * (ccf - base @ fit)
+    return total
+
+
+def largest_noise(ccf, other_side, autocorrelation, velocities, wings):
+    """The larger of the scatter on the other side of the star and in the cleaned wings of the CCF.
+
+    Cleaned: the molecule's own CCF (``autocorrelation``), scaled to the peak, is subtracted
+    first, so its side peaks do not count as noise. Returns the noise and that scale.
+    """
+    near = ~wings
+    norm = autocorrelation[near] @ autocorrelation[near]
+    scale = max(ccf[near] @ autocorrelation[near] / norm, 0.0) if norm > 0 else 0.0
+    noise = (ccf - scale * autocorrelation)[wings].std()
+    if other_side is not None:
+        noise = max(noise, other_side[wings].std())
+    return float(noise), float(scale)
+
+
 def run_weighted_ccf(
     spectra,
     model,
@@ -309,6 +347,8 @@ def run_weighted_ccf(
     anti_spectra=None,
     reference_weights=None,
     frame=None,
+    night_weights="snr",
+    noise="anti",
 ):
     """Compute the weighted CCF for already-loaded spectra and model.
 
@@ -318,6 +358,12 @@ def run_weighted_ccf(
 
     Parameters are deliberately explicit so this function can be imported and
     called from a row-parallel wrapper without relying on CLI globals.
+
+    ``night_weights`` is ``"equal"`` (every observation counts the same) or ``"snr"`` (own S/N
+    squared for H2O and CO, the S/N of the H2O reference for other species; this raises noise
+    peaks too). ``noise`` is ``"largest"`` (see :func:`largest_noise`) or ``"anti"`` (other side
+    of the star; for species other than H2O and CO the CCF minus its scaled autocorrelation).
+    The command line and SOTHIS use equal and largest by default.
 
     ``frame`` is ``"planet"`` (default; spectra corrected for the planet's
     radial velocity, chunks with too little planet RV change skipped via
@@ -385,8 +431,18 @@ def run_weighted_ccf(
         anti_chunk_labels = [col.replace('.flux', '') for col in anti_spectra.columns if col.endswith('.flux')]
         anti_errors = compute_errors(anti_spectra, anti_chunk_labels)
         anti_w_dict = compute_ccfs(anti_spectra, anti_errors, anti_chunk_labels, chunk_contrast_models, velocities, err_weight)
+    # copies of the chunk CCFs: the dictionaries are rescaled below
+    chunk_ccfs = {"planet": dict(w_dict)}
+    use_largest_noise = noise == "largest"  # "noise" is reused below
+    if use_largest_noise:
+        chunk_ccfs["auto"] = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True)
+        if anti_w_dict is not None:
+            chunk_ccfs["anti"] = dict(anti_w_dict)
+        elif anti_snr and anti_spectra is not None:
+            other_labels = [col.replace('.flux', '') for col in anti_spectra.columns if col.endswith('.flux')]
+            chunk_ccfs["anti"] = compute_ccfs(anti_spectra, compute_errors(anti_spectra, other_labels), other_labels, chunk_contrast_models, velocities, err_weight)
     # autocorrelation
-    elif(exotic_mol):
+    if anti_w_dict is None and exotic_mol:
         Message("Autocorrelation...", "#")
         anti_w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True)
 
@@ -507,11 +563,17 @@ def run_weighted_ccf(
                 for setting in sorted(setting_diagnostics):
                     p_snr, a_snr = setting_diagnostics[setting]
                     print(f"  {setting}: {p_snr:6.2f} / {a_snr:6.2f}")
-            # quitting if the SNR sum is equal to 0
-            if(snr.sum()==0):
+            # weight of each observation in the final CCF
+            if night_weights == "equal":
+                final_weights = np.array([1.0 if np.isfinite(c).all() and np.any(c != 0) else 0.0 for c in total_ccf])
+            else:
+                final_weights = np.asarray(snr, dtype=float)**2    # instead of snr/snr.sum()
+            weight_of_night = dict(zip([key[:-len('.snr')] for key in snr_keys], final_weights))
+            # quitting if no observation counts
+            if(final_weights.sum()==0):
                 raise RuntimeError("Every observation produced SNR <= 0.")
             # ccf calculations
-            for w, ccf_chunk in zip(snr**2, total_ccf):    # instead of snr/snr.sum()
+            for w, ccf_chunk in zip(final_weights, total_ccf):
                 if(np.isnan(ccf_chunk[0])): continue
                 ccf += w * ccf_chunk
             if(anti_snr):
@@ -522,12 +584,13 @@ def run_weighted_ccf(
                     for k in anti_w_dict
                     if 'snr' in k
                 ])
-                for w, ccf_chunk in zip(snr**2, anti_total_ccf): # instead of snr/snr.sum()
+                for w, ccf_chunk in zip(final_weights if night_weights == "equal" else snr**2, anti_total_ccf):
                     if(np.isnan(ccf_chunk[0])): continue
                     anti_ccf += w * ccf_chunk
 
         # if we only have one we follow the normal procedure
         else:
+            weight_of_night = {next(iter(spectral_settings)): 1.0}
             ccf = np.zeros_like(velocities)
             Message(f"Only {cstr(1):g} observation block, following standard weighting...", "#")
             ccfs = np.array([w_dict[k] for k in w_dict.keys() if 'ccfs' in k])
@@ -610,6 +673,25 @@ def run_weighted_ccf(
         anti_ccf_snr_str = f"{anti_ccf_snr:.2f}"
 
 
+    if use_largest_noise:
+        wings = ~np.asarray(peak_out)
+        parts = {k: combine_nights(d, weight_of_night, velocities, wings) for k, d in chunk_ccfs.items()}
+        ccf = parts["planet"]
+        noise_sigma, scale = largest_noise(ccf, parts.get("anti"), parts["auto"], velocities, wings)
+        inside = ccf[peak_in]
+        ccf_peak = inside.max() if inside.max() > np.abs(inside.min()) else inside.min()
+        ccf_snr = ccf_peak / noise_sigma
+        ccf_snr_str = f"{ccf_snr:.2f}"
+        auto_ccf = scale * parts["auto"]
+        ccf_df = pd.DataFrame({'velocity': velocities, 'ccf': ccf})
+        if "anti" in parts:
+            anti_ccf = parts["anti"]
+            ccf_df['anti_ccf'] = anti_ccf
+            anti_ccf_snr = anti_ccf[peak_in].max() / noise_sigma
+            anti_ccf_snr_str = f"{anti_ccf_snr:.2f}"
+        ccf_df['auto_ccf'] = auto_ccf
+        ccf_df['noise'] = noise_sigma
+
     # Compact per-setting summary, also used by the original CLI output writer.
     summary_keys = [
         key for key in w_dict
@@ -671,6 +753,13 @@ def main():
         FancyArg(
             "anti_SNR", type=bool, default=True, help="The evaluation of the SNR is performed using the signal from the other side of the star and not using the tails of the CCF."
         )
+        # weight of the observations and noise
+        FancyArg(
+            "night_weights", type=str, default="equal", help="Weight of each observation: 'equal', or 'snr' (own S/N squared, or the S/N of the H2O reference for species other than H2O and CO)."
+        )
+        FancyArg(
+            "noise", type=str, default="largest", help="'largest': the larger of the other side of the star and the wings of the CCF without the molecule's own side peaks. 'anti': the previous definition."
+        )
         # for molecules subtraction
         FancyArg(
             "subtract", type=list, default=[], help="Fill in True ONLY if you want to subtract of a species and then cross-correlate to look for the model's normalisation factor."
@@ -681,7 +770,10 @@ def main():
         )
 
     # get args and check validity
-    file_or_folder, MODEL, PLANET, RV_MIN, VEL_LINSPACE, WEIGHT, ANTI_SNR, SUBTRACT, SHOW = FancyArg.get()
+    file_or_folder, MODEL, PLANET, RV_MIN, VEL_LINSPACE, WEIGHT, ANTI_SNR, NIGHT_WEIGHTS, NOISE, SUBTRACT, SHOW = FancyArg.get()
+
+    assert NIGHT_WEIGHTS in ('equal', 'snr'), f"night_weights must be equal or snr, not {cstr(NIGHT_WEIGHTS):r}"
+    assert NOISE in ('largest', 'anti'), f"noise must be largest or anti, not {cstr(NOISE):r}"
 
     assert os.path.exists(file_or_folder), f"Path {cstr(file_or_folder):r} not found!"
     assert os.path.isfile(MODEL), f"Model file {cstr(MODEL):r} not found!"
@@ -765,6 +857,8 @@ def main():
         subtract=SUBTRACT,
         anti_spectra=anti_spectra,
         reference_weights=SNR_sub if (EXOTIC_MOL or len(SUBTRACT) > 0) else None,
+        night_weights=NIGHT_WEIGHTS,
+        noise=NOISE,
     )
 
     report_result(result, anti_snr=ANTI_SNR)

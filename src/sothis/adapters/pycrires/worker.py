@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import warnings
@@ -86,7 +87,7 @@ def _calibration_steps(o):
         ("cal_dark", lambda p: p.cal_dark(verbose=v, create_sof=True)),
         ("calib_flat", lambda p: p.util_calib(calib_type="flat", verbose=v, create_sof=True)),
         ("trace", lambda p: p.util_trace(plot_trace=True, verbose=v, create_sof=True)),
-        ("slit_curv", lambda p: p.util_slit_curv(plot_trace=False, verbose=v, create_sof=True)),
+        ("slit_curv", lambda p: _slit_curv(p, o)),
         ("extract_flat", lambda p: p.util_extract(calib_type="flat", verbose=v, create_sof=True)),
         ("normflat", lambda p: p.util_normflat(verbose=v, create_sof=True)),
         ("calib_une", lambda p: p.util_calib(calib_type="une", verbose=v, create_sof=True)),
@@ -98,6 +99,28 @@ def _calibration_steps(o):
         ("extract_fpet", lambda p: p.util_extract(calib_type="fpet", verbose=v, create_sof=True)),
         ("wave_fpet", lambda p: p.util_wave(calib_type="fpet", poly_deg=4, wl_err=0.01, verbose=v, create_sof=True)),
     ]
+
+
+def straight_slit_config(text: str) -> str:
+    """The cr2res_util_slit_curv configuration with a straight (degree 1) slit."""
+    return re.sub(r"(?m)^(cr2res\.cr2res_util_slit_curv\.degree)=.*$", r"\1=1", text)
+
+
+def _slit_curv(p, o):
+    """Slit tilt with a straight slit, whatever the version of the ESO pipeline.
+
+    Newer versions of cr2res fit a curved slit by default (degree 2; older ones only know a
+    straight one). pycrires custom_extract_2d turns the curved term into an extra shift along
+    the detector that can be larger than correct_wavelengths_2d can repair.
+    """
+    config = Path(p.config_folder) / "util_slit_curv.rc"
+    if not config.exists():
+        p._create_config("cr2res_util_slit_curv", "util_slit_curv", o["verbose"])
+    text = config.read_text(encoding="utf-8")
+    if straight_slit_config(text) != text:
+        say("slit_curv: fitting a straight slit (degree=1)")
+        config.write_text(straight_slit_config(text), encoding="utf-8")
+    p.util_slit_curv(plot_trace=False, verbose=o["verbose"], create_sof=True)
 
 
 def _nodding(p, o):

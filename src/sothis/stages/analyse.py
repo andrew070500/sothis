@@ -289,17 +289,45 @@ class Analysis:
 
         opts = PreprocessOptions(**self.a.preprocess_options)
         for dirs in self._obs():
+            table, checked = self._wavelengths(dirs)
             for name in self._wanted(dirs):
                 src = require(self.spectra / dirs.name / name, "Run the collect step first.")
-                if not force and not _outdated(output_path(src), src):
+                if not force and not _outdated(output_path(src), src, *checked):
                     continue
                 log.info("preprocess %s/%s", dirs.name, name)
                 try:
                     if self.a.subtract_star_lines:
                         self._collect_star(dirs)
-                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines)
+                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines, table,
+                                    self.a.errors == "scatter")
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise StepFailed(f"preprocess {dirs.name}/{name}: {exc}") from exc
+
+    def _wavelengths(self, dirs: ObservationDirs) -> tuple[list[dict] | None, list[Path]]:
+        """Wavelength corrections of one night (L and M only) and the file that holds them."""
+        from ..analysis.wavelength_check import CACHE, describe, night_corrections, pycrires_warning
+
+        cache = self.spectra / dirs.name / CACHE
+        if not self.a.check_wavelengths:
+            if cache.exists():  # switched off after a run with it: preprocess again without the corrections
+                cache.unlink()
+                for f in (self.spectra / dirs.name).glob("*" + PREPROCESSED):
+                    f.unlink()
+            return None, []
+        table = night_corrections(dirs.extr, cache)
+        if table is None:
+            message = pycrires_warning(dirs.root)
+            if message:
+                log.warning("%s: %s", dirs.name, message)
+            return None, []
+        lines = describe(table)
+        if lines:
+            log.warning("%s: the wavelengths do not match the telluric lines in %d of %d pieces; corrected:\n  %s",
+                        dirs.name, len(lines), len(table), "\n  ".join(lines))
+        missing = [f"{t['lo']:.0f}-{t['hi']:.0f}" for t in table if t["status"] == "unmeasured"]
+        if lines and missing:
+            log.warning("%s: too few telluric lines to check %s nm", dirs.name, ", ".join(missing))
+        return table, [cache]
 
     def merge(self, force: bool) -> None:
         """Merge each spectrum over all nights into ``spectra/<name>_preprocessed_allspectra.parquet`` (+ csv for planets), velocity-corrected."""
@@ -548,7 +576,7 @@ class Analysis:
         self._need_models()
         names = self._common_names()
         co = dict(self.a.ccf_options)
-        map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row") if k in co}
+        map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row", "map_weights") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
         results = self.results
         jobs = []  # (spectrum, planet)
