@@ -298,7 +298,8 @@ class Analysis:
                 try:
                     if self.a.subtract_star_lines:
                         self._collect_star(dirs)
-                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines, table)
+                    preprocess_file(src, opts, self.stars, self.a.cut_tellurics, self.a.subtract_star_lines, table,
+                                    self.a.errors == "scatter")
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise StepFailed(f"preprocess {dirs.name}/{name}: {exc}") from exc
 
