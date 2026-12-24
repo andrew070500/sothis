@@ -33,7 +33,7 @@ import multiprocessing as mp
 import sys
 import argparse
 from whereistheplanet.whereistheplanet.whereistheplanet import predict_planet
-from planet_positions import signed_separation
+from planet_positions import signed_separation, with_side
 from functools import partial
 from astropy.time import Time
 from tqdm import tqdm
@@ -785,7 +785,10 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
         pl_sep_px = np.zeros(len(planets))
         for i,planet in enumerate(planets):
             sep_mas = signed_separation(planet, date.strftime('%Y-%m-%d')) # planets whereistheplanet does not know
-            if sep_mas is None: sep_mas = predict_planet(planet, date)[2][0]
+            if sep_mas is None:
+                _, _, separation, position_angle = predict_planet(planet, date)
+                sep_mas = with_side(planet, float(separation[0]), float(position_angle[0]))
+                if sep_mas < 0: print(f'{planet}: {sep_mas:+.1f} mas (negative: side opposite to planet b)')
             else: print(f'{planet}: {sep_mas:+.1f} mas from published astrometry (negative: side opposite to planet b)')
             pl_sep.append(float(sep_mas/1000))
             pl_sep_px[i] = np.array(pl_sep[i])/pix_scale

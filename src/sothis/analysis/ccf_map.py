@@ -558,8 +558,8 @@ def expected_position(planet: str, dates: list[str], frame: str,
     The telluric velocity is where Earth-frame lines (water!) land in this frame.
 
     Velocity: mean planet RV over the nights in the system frame, 0 in the planet
-    frame. Separation: mean whereistheplanet separation, on the + side (the
-    planet side of the all-rows files). None for what can't be computed.
+    frame. Separation: mean over the dates, + = the side of
+    beta Pic b in the all-rows files, - = the opposite side. None for what can't be computed.
     """
     v_exp = sep = v_tel = None
     if dates:
@@ -581,11 +581,18 @@ def expected_position(planet: str, dates: list[str], frame: str,
             if str(extraction) not in sys.path:
                 sys.path.insert(0, str(extraction))
             from whereistheplanet.whereistheplanet.whereistheplanet import predict_planet
+            from planet_positions import signed_separation, with_side
             from astropy.time import Time
             name = wip_name or planet.replace(" ", "").lower().replace("betpic", "betapic")
             np.random.seed(0)
             with contextlib.redirect_stdout(open(os.devnull, "w")):
-                seps = [float(predict_planet(name, Time(d))[2][0]) for d in dates]
+                seps = []
+                for d in dates:
+                    known = signed_separation(name, str(d)[:10])
+                    if known is None:
+                        _, _, separation, position_angle = predict_planet(name, Time(d))
+                        known = with_side(name, float(separation[0]), float(position_angle[0]))
+                    seps.append(known)
             sep = float(np.mean(seps)) / 1000.0
         except Exception as exc:  # noqa: BLE001
             print(f"Expected planet separation not available ({exc})")

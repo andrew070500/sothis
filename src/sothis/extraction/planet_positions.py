@@ -29,6 +29,24 @@ ASTROMETRY = {
 SIDE = {"betapicd": -1}
 
 
+# whereistheplanet gives the separation without a sign. The slit's positive side is the
+# side of beta Pic b (north-east), so a planet of this system whose position angle is
+# more than 90 deg away from this value is on the negative side.
+POSITIVE_PA = {"betapic": 31.5}  # [deg]
+
+
+def with_side(planet: str, separation: float, position_angle: float) -> float:
+    """``separation``, negative if the planet is on the side of the star opposite to beta Pic b.
+
+    beta Pic c changes side along its orbit. Other systems have no reference
+    side here: their separation stays positive.
+    """
+    for system, positive in POSITIVE_PA.items():
+        if planet.lower().startswith(system) and np.cos(np.radians(position_angle - positive)) < 0:
+            return -abs(separation)
+    return abs(separation)
+
+
 def _years(day: str) -> float:
     return (date.fromisoformat(day) - date(2023, 1, 1)).days / 365.25
 

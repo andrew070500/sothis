@@ -29,3 +29,17 @@ def test_config_value_wins(tmp_path):
 
 def test_other_planets_still_use_whereistheplanet():
     assert worker.known_separation("betapicb", "2025-09-30") is None
+
+
+def test_planet_c_on_the_right_side(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    pa = {"2020-01-01": 31.0, "2021-01-01": 211.0}
+    fake = types.ModuleType("whereistheplanet.whereistheplanet")
+    fake.predict_planet = lambda name, day: ((0, 0), (0, 0), (100.0, 1), (pa[str(day)[:10]], 0))
+    monkeypatch.setitem(sys.modules, "whereistheplanet", types.ModuleType("whereistheplanet"))
+    monkeypatch.setitem(sys.modules, "whereistheplanet.whereistheplanet", fake)
+    for day, sign in (("2020-01-01", 1), ("2021-01-01", -1)):
+        ctx = {**_ctx(tmp_path, ["betapicc"]), "date": day}
+        assert worker.separations_px(ctx) == [pytest.approx(sign * 100 / 56)]

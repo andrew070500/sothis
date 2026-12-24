@@ -202,14 +202,19 @@ def enabled(name: str, o) -> bool:
 PLANET_POSITIONS = Path(__file__).resolve().parents[2] / "extraction" / "planet_positions.py"
 
 
-def known_separation(planet: str, day: str) -> float | None:
-    """Signed separation [mas] of a planet whereistheplanet does not know (beta Pic d), as in the L/M extraction; else None."""
+def positions_module():
+    """``planet_positions.py`` of the L/M extraction (loaded by path: this worker may run in another Python)."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("planet_positions", PLANET_POSITIONS)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.signed_separation(planet, day)
+    return module
+
+
+def known_separation(planet: str, day: str) -> float | None:
+    """Signed separation [mas] of a planet whereistheplanet does not know (beta Pic d), as in the L/M extraction; else None."""
+    return positions_module().signed_separation(planet, day)
 
 
 def separations_px(ctx) -> list[float]:
@@ -242,7 +247,7 @@ def separations_px(ctx) -> list[float]:
             predict = lambda name: predict_planet(name, Time(ctx["date"]))  # noqa: E731
         np.random.seed(int(o["seed"]) if o["seed"] is not None else None)
         params = predict(planet)
-        seps_mas.append(float(params[2][0]))
+        seps_mas.append(positions_module().with_side(planet, float(params[2][0]), float(params[3][0])))
         say(f"{planet}: separation {seps_mas[-1]:.2f} mas on {ctx['date']} (whereistheplanet)")
     ctx["sep_px"] = [s / 1000.0 / float(o["pixel_scale"]) for s in seps_mas]
     record = ctx["outdir"] / "planet_separations.json"

@@ -88,6 +88,14 @@ subtraction:
     python -m sothis.extraction.planet_side <project folder>
     sothis analyse <config>.yaml --steps collect preprocess merge ccf plot --force
 
+## beta Pic c on the wrong side of the star (fixed 2026-12-24)
+
+whereistheplanet gives the separation without a side. beta Pic c changes side
+along its orbit, but it was always extracted on the side of beta Pic b. When it
+is on the other side, older `postavg_planet_spectrum_bgsub_nomodel_<c>.dat` files
+hold the opposite side, and the `_anti_` files hold planet c. Swap the two files,
+or extract planet c again. beta Pic b, beta Pic d and the all-rows files are not affected.
+
 ## K band: fixed limit on the errors removed (2026-12-23)
 
 The CCF used to drop every K-band pixel with an error below 9e-6. Next to the
