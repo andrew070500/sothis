@@ -41,7 +41,7 @@ def plot_all(run, result: dict, best: dict, fit: dict, folder: Path) -> None:
 
     velocities = np.arange(-200.0, 200.1, 2.0)
     contrast = run.model.contrast(best)
-    curve = [run.likelihood.fit(contrast, v)["lnl"] for v in velocities]
+    curve = [run.likelihood.fit(contrast, v, best.get("radius"))["lnl"] for v in velocities]
     figure, axis = plt.subplots(figsize=(7, 4), constrained_layout=True)
     axis.plot(velocities, curve, color="tab:blue")
     axis.axvline(best["velocity"], color="tab:red", lw=1, label=f"best fit, {best['velocity']:.1f} km/s")

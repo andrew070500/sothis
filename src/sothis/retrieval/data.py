@@ -64,7 +64,7 @@ def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
     path = Path(path)
     table = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
     labels = [c.removesuffix(".wavelength") for c in table.columns if c.endswith(".wavelength")]
-    labels = [x for x in labels if not left_out(x.rsplit("_", 1)[0], skip or [])]
+    labels = [x for x in labels if not is_listed(x.rsplit("_", 1)[0], skip or [])]
     if not labels:
         raise ValueError(f"no night left in {path.name}")
     errors = {k: np.asarray(v["error"], float) for k, v in compute_errors(table, labels).items()}
@@ -86,10 +86,10 @@ def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
     return out
 
 
-def left_out(night: str, skip: list[str]) -> bool:
-    """True if ``night`` is named in ``skip``, by its name or its band letter."""
+def is_listed(night: str, names: list[str]) -> bool:
+    """True if ``night`` is named in ``names``, by its name or its band letter."""
     band = night.rsplit("_", 1)[-1][:1].upper()
-    return any(night == s or (len(s) == 1 and s.upper() == band) for s in skip)
+    return any(night == s or (len(s) == 1 and s.upper() == band) for s in names)
 
 
 def regions(data: list[Piece]) -> list[tuple[float, float]]:

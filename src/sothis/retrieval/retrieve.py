@@ -51,9 +51,9 @@ def parameter_ranges(settings: dict) -> tuple[dict[str, tuple[float, float]], di
     ranges: dict = {f"log_{s}": VMR_PRIOR for s in settings["species"]}
     ranges |= PROFILES[settings["profile"]] | PRIORS | (CLOUD_PRIORS if settings["clouds"] else {})
     given = settings.get("priors") or {}
-    unknown = set(given) - set(ranges)
+    unknown = set(given) - set(ranges) - {"radius"}  # used only if given, see likelihood.py
     if unknown:
-        raise ValueError(f"retrieve.priors: unknown {sorted(unknown)}; this run has {list(ranges)}")
+        raise ValueError(f"retrieve.priors: unknown {sorted(unknown)}; this run has {[*ranges, 'radius']}")
     free, fixed = {}, {}
     for name, value in {**ranges, **given}.items():
         if isinstance(value, (int, float)):
@@ -62,6 +62,8 @@ def parameter_ranges(settings: dict) -> tuple[dict[str, tuple[float, float]], di
             free[name] = (float(value[0]), float(value[1]))
         else:
             raise ValueError(f"retrieve.priors.{name}: give [lowest, highest] or one number, not {value}")
+    if min(free.get("radius", [fixed.get("radius", 1)])) <= 0:
+        raise ValueError("retrieve.priors.radius: Jupiter radii, above 0")
     return free, fixed
 
 
@@ -104,7 +106,8 @@ class Retrieval:
         self.free, self.fixed = parameter_ranges(settings)
         self.names = list(self.free)
         self.model = Model(settings, tables)
-        self.likelihood = Likelihood(data, self.model.grid, settings["flux_scale"])
+        self.likelihood = Likelihood(data, self.model.grid, settings["flux_scale"], settings.get("flux_error", 0.1),
+                                     settings.get("free_flux"))
 
     def parameters(self, values) -> dict[str, float]:
         """All parameters by name, the fixed ones included."""
@@ -115,7 +118,7 @@ class Retrieval:
         p = self.parameters(values)
         if sum(10 ** p[f"log_{s}"] for s in self.model.species) > 0.5:
             return -1e100  # no longer an atmosphere of hydrogen and helium
-        value = self.likelihood(self.model.contrast(p), p["velocity"])
+        value = self.likelihood(self.model.contrast(p), p["velocity"], p.get("radius"))
         return float(value)
 
 
@@ -213,7 +216,7 @@ def write_results(run: Retrieval, result: dict, folder: Path) -> dict:
     pd.DataFrame(points, columns=run.names).assign(weight=weights / weights.sum(), lnl=result["lnl"]).to_csv(
         folder / "posterior.csv", index=False, float_format="%.7g")
     best = run.parameters(points[np.argmax(result["lnl"])])
-    fit = run.likelihood.fit(run.model.contrast(best), best["velocity"])
+    fit = run.likelihood.fit(run.model.contrast(best), best["velocity"], best.get("radius"))
     summary = {
         "planet": run.settings["planet"], "nights": len(run.likelihood.nights), "delta_lnl": fit["lnl"],
         "lnz": result["lnz"], "evaluations": result["evaluations"], "effective_samples": result["effective"],
@@ -226,7 +229,7 @@ def write_results(run: Retrieval, result: dict, folder: Path) -> dict:
         summary["parameters"][name] = {"median": mid, "minus": mid - low, "plus": high - mid, "best_fit": best[name],
                                        "prior": [lo, hi], "at_prior_edge": bool(edge)}
     (folder / "summary.json").write_text(json.dumps(summary, indent=1, default=float) + "\n")
-    night_table(run, fit).to_csv(folder / "nights.csv", index=False, float_format="%.5g")
+    night_table(run, fit, run.model.contrast(best)).to_csv(folder / "nights.csv", index=False, float_format="%.5g")
 
     templates = folder / "templates"
     templates.mkdir(exist_ok=True)
@@ -241,14 +244,17 @@ def write_results(run: Retrieval, result: dict, folder: Path) -> dict:
     return summary
 
 
-def night_table(run: Retrieval, fit: dict) -> pd.DataFrame:
-    """Per night: pixels, flux scale, how much larger the real noise is than the errors, gain in lnL."""
+def night_table(run: Retrieval, fit: dict, contrast: np.ndarray) -> pd.DataFrame:
+    """Per night: pixels, flux scale, planet / star of the best fit, real noise over the errors, gain in lnL."""
     like, rows = run.likelihood, []
     for night in like.nights:
         mine = np.array([p.night == night for p in like.data])
         group = like.group[mine][0]
+        pixels = np.concatenate([p.wavelength for p in like.data if p.night == night])
+        seen = np.interp(pixels, run.model.planet.wavelength, contrast)
         rows.append({"night": night, "pixels": int(like.n[mine].sum()), "flux_scale": fit["scale"][group],
                      "flux_scale_error": fit["scale_error"][group],
+                     "contrast": fit["scale"][group] * float(np.median(seen)),
                      "median_error_scale": float(np.median(fit["error_scale"][mine])),
                      "delta_lnl": float(fit["piece_lnl"][mine].sum())})
     return pd.DataFrame(rows)

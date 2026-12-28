@@ -151,6 +151,8 @@ retrieve:
   clouds: false              # true: one grey cloud, 3 more parameters
   skip: []                   # nights or band letters to leave out, e.g. [H]
   flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
+  flux_error: 0.1            # 0.1 = 10%: how far the flux of a night may be off; only used if priors has a radius
+  free_flux: []              # nights or band letters whose flux scale the radius does not set, e.g. [H]
   limb_darkening: 0.81
   resolution: 100000         # resolving power of the spectrograph
   star_file: null            # null = analyse: model_options: star_file
@@ -179,6 +181,7 @@ retrieve:
     # with profile: eddington (then remove the T_ lines above)
     # T_int: [500, 3000]     # K
     # log_k_IR: [-4, 0.5]    # cm2/g
+    # radius: [1.2, 1.8]     # Jupiter radii; off by default: the depth of the lines is then not used (see docs)
     # with clouds: true
     # log_P_cloud: [-4, 1.5] # base of the cloud, bar
     # log_k_cloud: [-4, 2]   # opacity at the base, cm2/g

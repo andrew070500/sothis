@@ -56,6 +56,8 @@ retrieve:
 | `priors` | {} | changes to the table below |
 | `skip` | [] | nights or band letters to leave out |
 | `flux_scale` | `night` | `all`: one flux scale for all nights |
+| `flux_error` | 0.1 | how far the flux of a night may be off (0.1 = 10%); only used if `priors` has a `radius` |
+| `free_flux` | [] | nights or band letters whose flux scale stays free although there is a `radius`: spectra with an uncertain brightness |
 | `limb_darkening`, `resolution` | 0.81, 100000 | |
 | `star_file` | that of `analyse: model_options:` | spectrum of the star |
 | `opacities` | petitRADTRANS's own setting | `input_data` folder of petitRADTRANS |
@@ -75,6 +77,7 @@ retrieve:
 | `log_g` | 3.5 to 5 | cm/s2 |
 | `vsini` | 1 to 50 km/s | |
 | `velocity` | -20 to 20 km/s | on top of the planet's calculated velocity |
+| `radius` | not used | Jupiter radii; add it to `priors` to use it, see below |
 | `log_P_cloud`, `log_k_cloud`, `f_sed` | -4 to 1.5, -4 to 2, 0 to 10 | cloud base [bar], opacity there [cm2/g], how fast it thins out above |
 
 ## What is compared
@@ -84,7 +87,12 @@ the errors), so only lines count and the continuum doesn't. Two things are not
 trusted and are fitted for every model instead of being sampled:
 
 - **Flux scale**, one per night. It absorbs errors of the flux calibration and the
-  planet's radius, so the radius is not a parameter. Never negative.
+  planet's radius, so the radius is not a parameter. Never negative. The depth of the lines then tells nothing: a
+  model with lines that are too deep gets a planet that is too small. Check `flux_scale` in `nights.csv`: its square root is
+  the radius in Jupiter radii. With `priors: {radius: [1.2, 1.8]}` the scale of every
+  night has to be radius² within `flux_error`. Use this, and `clouds: true`, if the radius comes
+  out wrong. It needs a `star_file` and spectra that are true planet / star contrasts, with the lines that the
+  reduction weakened corrected.
 - **Size of the errors**, one factor per piece of spectrum (one order on one detector).
 
 The likelihood, with N pixels and that best factor, is `-N/2 ln(chi2/N)`.
@@ -99,7 +107,7 @@ In `<project>/retrieval/<name>/`:
 | `posterior.csv` | the weighted samples |
 | `corner.png`, `temperature.png` | the posterior |
 | `fit.png` | gain in ln(likelihood) when the best fit is moved in velocity: one clear peak near 0 is the sign that the planet, and not noise, is fitted |
-| `nights.csv` | flux scale, size of the real noise relative to the errors, and gain per night |
+| `nights.csv` | flux scale, median planet / star contrast of the best fit (compare it with photometry), size of the real noise relative to the errors, and gain per night |
 | `templates/` | best fit with all molecules, and with each one alone; use them in `analyse: models:` or `subtract:` |
 
 ## Limits

@@ -157,6 +157,8 @@ class RetrieveConfig:
     priors: dict[str, Any] = field(default_factory=dict)  # parameter: [lowest, highest], or a number to fix it
     skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
     flux_scale: str = "night"  # one free flux scale per night, or all: the same for all nights
+    flux_error: float = 0.1  # relative error of the flux calibration per night; only used if priors has a radius
+    free_flux: list[str] = field(default_factory=list)  # nights or band letters whose flux scale stays free of the radius
     limb_darkening: float = 0.81
     resolution: float = 100_000  # resolving power of the spectrograph
     star_file: Path | None = None  # default: analyse.model_options.star_file
@@ -172,7 +174,7 @@ class RetrieveConfig:
 
 def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
     """Raise :class:`ConfigError` for values that can't work."""
-    for key in ("species", "skip"):
+    for key in ("species", "skip", "free_flux"):
         value = getattr(r, key)
         setattr(r, key, [str(x) for x in ([value] if isinstance(value, str) else value or [])])
     if not r.species or len(set(r.species)) != len(r.species):
@@ -181,17 +183,21 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
         raise ConfigError("retrieve.profile must be nodes or eddington")
     if r.flux_scale not in ("night", "all"):
         raise ConfigError("retrieve.flux_scale must be night or all")
+    if r.free_flux and r.flux_scale == "all":
+        raise ConfigError("retrieve.free_flux needs flux_scale: night")
     r.priors = r.priors or {}
     if not isinstance(r.priors, dict):
         raise ConfigError("retrieve.priors is a mapping: {log_g: [3.5, 5]}")
     try:  # YAML reads 1e5 as text
-        r.limb_darkening, r.resolution = float(r.limb_darkening), float(r.resolution)
+        r.limb_darkening, r.resolution, r.flux_error = float(r.limb_darkening), float(r.resolution), float(r.flux_error)
         for key in ("planet", "sampling", "levels", "live_points", "effective_samples", "cores"):
             setattr(r, key, int(getattr(r, key)))
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"retrieve: {exc}") from exc
     if min(r.sampling, r.live_points, r.effective_samples) < 1 or r.levels < 10 or min(r.cores, r.planet) < 0:
         raise ConfigError("retrieve: sampling, levels, live_points, effective_samples, cores or planet is too small")
+    if not r.flux_error > 0:
+        raise ConfigError("retrieve.flux_error must be above 0 (0.1 = 10%)")
     if not str(r.name) or "/" in str(r.name) or str(r.name).startswith("."):
         raise ConfigError("retrieve.name must be a plain folder name")
     return r

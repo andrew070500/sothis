@@ -158,6 +158,24 @@ def test_flux_and_error_scales_are_recovered(tmp_path):
     assert like.fit(contrast, 0.0)["scale"] == pytest.approx([2.0], abs=0.05)
 
 
+def test_radius_ties_the_flux_scales(tmp_path):
+    wave = 2300 * np.exp(np.arange(6000) * 2e-6)
+    contrast = 1e-4 * (1 + 0.5 * np.sin(np.log(wave) * 60000))
+    fake_nights(wave, contrast, {"2025-01-01_K2166": 2.25, "2025-01-02_K2166": 2.25}, [2e-5, 2e-5]).to_parquet(tmp_path / "m.parquet")
+    like = Likelihood(spectra.read_merged(tmp_path / "m.parquet"), forward.Grid(wave), flux_error=0.1)
+    free = like.fit(contrast, 0.0)["lnl"]
+    radii = np.arange(1.0, 2.01, 0.05)
+    lnl = [like(contrast, 0.0, r) for r in radii]
+    assert radii[np.argmax(lnl)] == pytest.approx(1.5) and max(lnl) == pytest.approx(free, abs=0.5)
+    # lines twice too deep: fine with a free scale, not with the radius given
+    assert like(2 * contrast, 0.0) == pytest.approx(free) and like(2 * contrast, 0.0, 1.5) < free - 20
+    one = Likelihood(like.data, like.grid, flux_error=0.1, free_flux=["2025-01-02_K2166"])(2 * contrast, 0.0, 1.5)
+    assert free - one == pytest.approx(0.5 * 5 ** 2, abs=1)  # the other night is 50% too faint: 5 sigma
+    assert Likelihood(like.data, like.grid, free_flux=["K"])(2 * contrast, 0.0, 1.5) == pytest.approx(free)
+    loose = Likelihood(like.data, like.grid, flux_error=1e3)
+    assert loose(2 * contrast, 0.0, 1.5) == pytest.approx(free, abs=0.01)
+
+
 def test_masked_pixels_are_left_out(tmp_path):
     wave = 2300 * np.exp(np.arange(6000) * 2e-6)
     table = fake_nights(wave, 1e-4 * np.ones(6000), {"2025-01-01_M4368": 1.0}, [2e-5])
@@ -186,14 +204,21 @@ SETTINGS = {"planet": "bet Pic b", "species": ["H2O", "CO"], "profile": "eddingt
 def test_priors():
     free, fixed = retrieve.parameter_ranges({**SETTINGS, "priors": {"log_g": 4.18, "log_CO": [-6, -2]}})
     assert fixed == {"log_g": 4.18} and free["log_CO"] == (-6, -2) and "log_g" not in free
+    assert "radius" not in free and retrieve.parameter_ranges({**SETTINGS, "priors": {"radius": [1.2, 1.8]}})[0]["radius"] == (1.2, 1.8)
+    with pytest.raises(ValueError, match="radius"):
+        retrieve.parameter_ranges({**SETTINGS, "priors": {"radius": 0}})
     with pytest.raises(ValueError, match="unknown.*log_NH3"):
         retrieve.parameter_ranges({**SETTINGS, "priors": {"log_NH3": [-6, -2]}})
     with pytest.raises(ValueError, match="lowest, highest"):
         retrieve.parameter_ranges({**SETTINGS, "priors": {"log_CO": [-2, -6]}})
 
 
+CLOUDY = {"log_P_cloud": -1.0, "log_k_cloud": -1.0, "f_sed": 2.0}
+
+
 @needs_bear
-def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path):
+@pytest.mark.parametrize("cloudy", [False, True])
+def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path, cloudy):
     pytest.importorskip("nautilus")
     pytest.importorskip("corner")
     pytest.importorskip("pybaselines")
@@ -203,15 +228,18 @@ def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path):
                 "opacities": str(input_data), "spectrum": str(tmp_path / "m.csv"),
                 "priors": {"log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0,
                            "log_H2O": [-6, -2], "log_CO": [-6, -2], "velocity": [-15, 15]}}
+    if cloudy:  # with a radius: only the first night's brightness is known
+        settings |= {"clouds": True, "flux_error": 0.05, "free_flux": ["2025-01-02_K2166"]}
+        settings["priors"] |= CLOUDY | {"radius": [0.5, 2.0]}
     model = retrieve.Model(settings, tables)
-    truth = {"log_H2O": -3.5, "log_CO": -3.0, "log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0}
+    truth = {"log_H2O": -3.5, "log_CO": -3.0, "log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0} | CLOUDY
     contrast = model.contrast(truth)
     wave = model.planet.wavelength * (1 + 4 / forward.C_KMS)
     nights = {"2025-01-01_K2166": 1.0, "2025-01-02_K2166": 2.0}
     fake_nights(wave, contrast, nights, [0.1 * np.ptp(contrast)] * 2).to_csv(tmp_path / "m.csv", index=False)
 
     summary = retrieve.retrieve(settings)
-    for name, value in {"log_H2O": -3.5, "log_CO": -3.0, "velocity": 4.0}.items():
+    for name, value in ({"log_H2O": -3.5, "log_CO": -3.0, "velocity": 4.0} | ({"radius": 1.0} if cloudy else {})).items():
         got = summary["parameters"][name]
         assert abs(got["median"] - value) < 4 * max(got["plus"], got["minus"]), name
         assert got["plus"] < 1.0
@@ -241,7 +269,7 @@ def test_config_section(tmp_path):
     r = config(tmp_path, species="H2O", skip="H", resolution="1e5", opacities="data").retrieve
     assert (r.species, r.skip, r.resolution, r.opacities) == (["H2O"], ["H"], 1e5, tmp_path / "data")
     assert config(tmp_path).retrieve.species == ["H2O", "CO"]
-    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
+    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
                   {"sampling": 0}, {"levels": "many"}):
         with pytest.raises(ConfigError, match="retrieve"):
             config(tmp_path, **wrong)
