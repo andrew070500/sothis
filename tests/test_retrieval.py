@@ -158,6 +158,15 @@ def test_flux_and_error_scales_are_recovered(tmp_path):
     assert like.fit(contrast, 0.0)["scale"] == pytest.approx([2.0], abs=0.05)
 
 
+def test_masked_pixels_are_left_out(tmp_path):
+    wave = 2300 * np.exp(np.arange(6000) * 2e-6)
+    table = fake_nights(wave, 1e-4 * np.ones(6000), {"2025-01-01_M4368": 1.0}, [2e-5])
+    table.loc[100:899, "2025-01-01_M4368_1.error"] = 1e6  # the first 100 are then too short a piece
+    table.to_parquet(tmp_path / "m.parquet")
+    pieces = spectra.read_merged(tmp_path / "m.parquet")
+    assert sum(len(p.flux) for p in pieces) == 2100 and max(p.error.max() for p in pieces) < 1
+
+
 def test_velocity_is_positive_for_a_receding_planet(tmp_path):
     wave = 2300 * np.exp(np.arange(6000) * 2e-6)
     contrast = 1e-4 * np.exp(-0.5 * ((wave - wave[3000]) / 0.03) ** 2)

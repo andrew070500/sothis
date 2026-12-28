@@ -12,6 +12,7 @@ from ..analysis.likelihood_map import CLIP_SIGMA, MIN_PIXELS, trusted_pixels
 from ..analysis.pixel_errors import compute_errors
 from ..analysis.star_lines import MIN_ERROR, SMOOTH_PIXELS, pieces
 
+TOO_LARGE = 100  # pixels with errors above this many times the median of the night carry nothing (e.g. 1e6 = masked)
 REGION_MARGIN = 0.0008  # relative wavelength margin of the model around the data (240 km/s)
 
 
@@ -68,12 +69,16 @@ def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
         raise ValueError(f"no night left in {path.name}")
     errors = {k: np.asarray(v["error"], float) for k, v in compute_errors(table, labels).items()}
     trusted = trusted_pixels(errors)
+    nights: dict[str, list[np.ndarray]] = {}
+    for label, error in errors.items():
+        nights.setdefault(label.rsplit("_", 1)[0], []).append(error[trusted[label]])
+    largest = {n: TOO_LARGE * np.median(np.concatenate(e)) if sum(map(len, e)) else 0 for n, e in nights.items()}
     out: list[Piece] = []
     for label in labels:
         wave, flux = (table[f"{label}.{k}"].to_numpy(float) for k in ("wavelength", "flux"))
         error, night = errors[label], label.rsplit("_", 1)[0]
         smallest = MIN_ERROR if night.rsplit("_", 1)[-1][:1] in ("L", "M") else 0
-        good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest)
+        good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest) & (error < largest[night])
         order = np.argsort(wave[good])
         out += make_pieces(night, *(x[good][order] for x in (wave, flux, error)))
     if not out:
