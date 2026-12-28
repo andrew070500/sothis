@@ -121,6 +121,7 @@ numpy build sets the last digits (about 1e-15) of the spectra.
 | `normalised_total_flux` | `true` | fit the 2D PSF spline against normalised total flux per column (`false`: against wavelength) |
 | `uniform_knots` | `true` | spline knots on a uniform grid |
 | `check_plots` | `false` | write diagnostic plots during PSF subtraction |
+| `apply_flat` | `false` | L and M: divide flux and errors of the single exposures by the normalised flat of the night, and leave out its bad pixels. Rerun extract and analyse with `--force` after changing it |
 | `script` | `PSF_subtraction_all_rows` | extraction script |
 
 The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.

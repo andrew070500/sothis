@@ -74,6 +74,7 @@ class ExtractConfig:
     normalised_total_flux: bool = True
     uniform_knots: bool = True
     check_plots: bool = False
+    apply_flat: bool = False  # divide the single A-B images by the normalised flat of the night (L and M)
 
 
 # Options SOTHIS passes through to each analysis script, by script argument name.
@@ -376,6 +377,8 @@ class Config:
             ex.extraction = "planets" if named else "all_rows"  # default: all rows
         if ex.extraction not in ("planets", "all_rows", "both"):
             raise ConfigError("extract.extraction must be planets, all_rows or both")
+        if not isinstance(ex.apply_flat, bool):
+            raise ConfigError(f"extract.apply_flat must be true or false, not {ex.apply_flat!r}")
         if ex.planets is None:
             named = [m for m in modes if m != "all"]
             ex.planets = named or [

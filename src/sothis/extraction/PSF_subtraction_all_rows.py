@@ -52,6 +52,7 @@ EDGE_PERCENTILE = 0.5 # The slit edges are taken as the 0.5 / 99.5 percentiles o
 
 GAIN = 2.15        # electrons per count
 RON = 5.99 * GAIN  # read noise of one readout, electrons (upper limit)
+FLAT = 'cr2res_util_normflat_Open_master_flat.fits'  # normalised flat of the night, made by the reduction
 
 
 def noise_image(countnames, iext):
@@ -78,12 +79,13 @@ def number_of_readouts(header, name=''):
     return 1
 
 
-def make_fluxlist(dataname,countnames,calibname,reprname,normname,iext,order):
+def make_fluxlist(dataname,countnames,calibname,reprname,normname,iext,order,flatname=None):
     """Turn one extension/order of an A-B frame into a list of calibrated pixels.
 
     Reads the data frame (``dataname``), the raw frames of both nod positions it was
     made of (``countnames``, for the noise), and the A/B trace-wave tables (``calibname``,
-    ``reprname``; the wavelength solution is their mean). Returns an (N, 7) array with one row per
+    ``reprname``; the wavelength solution is their mean). With ``flatname`` flux and error
+    are divided by that normalised flat. Returns an (N, 7) array with one row per
     pixel inside the slit: x, y, rho [px from the trace centre], flux, error,
     wavelength [nm] and flux normalised by the column total.
     """
@@ -122,6 +124,12 @@ def make_fluxlist(dataname,countnames,calibname,reprname,normname,iext,order):
 
     # Make an uncertainty image based on the raw frames
     eframe = noise_image(countnames, iext)
+
+    if flatname is not None:
+        with fits.open(flatname) as flat_hdul:
+            flat = flat_hdul[f"CHIP{iext}.INT1"].data.astype(float) # by name: an error image follows every detector
+        flat[~(flat > 0)] = np.nan # bad pixels of the flat are left out, like the bad pixels of the data
+        dataframe, eframe = dataframe/flat, eframe/flat
 
     norm_hdul = fits.open(normname)
     normer = norm_hdul[iext].data
@@ -311,7 +319,7 @@ def fit_star_position(psf_maxs):
     return popt, used
 
 
-def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all_rows=False):
+def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all_rows=False, flat=False):
     """PSF-subtract one A-B frame and extract the planet (or every row's) spectrum.
 
     iframenr: frame index (0..2*nhalf-1; the first half are AmB, the second BmA).
@@ -321,6 +329,7 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
     knots: equally spaced (True) or uniform spline knots.
     plot: save check plots.
     all_rows: extract every row (no mirror/anti extraction needed).
+    flat: divide the images by the normalised flat of the night.
 
     For each extension and order: fit and remove the stellar PSF (1D median
     spline, star centring, sky background, 2D spline), then average the
@@ -380,7 +389,7 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
             print([iext,order,framenr])
 
             try:
-                xyrfeln, wlstep = make_fluxlist(dataname, countnames, calibname, reprname, normname, iext, map_order)
+                xyrfeln, wlstep = make_fluxlist(dataname, countnames, calibname, reprname, normname, iext, map_order, flatname=FLAT if flat else None)
             except IndexError:
                 print(f'[WARNING]: Chip {iext}, order {order} not avaiable')
                 continue
@@ -748,13 +757,13 @@ try:
 except RuntimeError:
    pass
 
-def multi_extraction_loops(frameids, pl_sep_px, norm, knots, plot, specmode, nthreads, all_rows=False):
+def multi_extraction_loops(frameids, pl_sep_px, norm, knots, plot, specmode, nthreads, all_rows=False, flat=False):
     """Run :func:`extraction_loop` on every frame in parallel.
 
     The pool size is ``nthreads`` capped by ``SOTHIS_PROCESSES`` (or the number
     of CPU cores). Returns the list of per-frame arrays in frame order.
     """
-    worker = partial(extraction_loop, norm=norm, knots=knots, plot=plot, specmode=specmode, pl_sep_px=pl_sep_px, nhalf=int(nthreads/2), all_rows=all_rows)
+    worker = partial(extraction_loop, norm=norm, knots=knots, plot=plot, specmode=specmode, pl_sep_px=pl_sep_px, nhalf=int(nthreads/2), all_rows=all_rows, flat=flat)
     nproc = min(nthreads, int(os.environ.get('SOTHIS_PROCESSES', 0)) or os.cpu_count() or 1)
     with mp.Pool(nproc) as p:
         result_list = p.map(worker, frameids)
@@ -773,6 +782,7 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
         parser.add_argument("-k", "--knots", type=bool, help="Equally spaced or uniform spline fit knots", default=True)
         parser.add_argument("-obs_num", "--observations", type=int, help="Number of observations (*Amb*.fits file times 2)", default=146)
         parser.add_argument("-s", "--show", type=bool, help="Save additional check plots", default=False)
+        parser.add_argument("--flat", action="store_true", help=f"Divide the images by the normalised flat of the night ({FLAT})")
         parser.add_argument("-em", "--extraction-mode", nargs='+', default=['all'],
                             help="'all': extract one spectrum for every row of the slit (detection map), saved in one single file. "
                                  "Otherwise: name(s) of the planet(s) to extract at their predicted separation, one file per planet. Default: all")
@@ -820,7 +830,7 @@ if __name__ == '__main__': # This statement is for avoiding collisions in the mu
     print("======================================================================================")
     print(f"[FRAMES] {len(vnum)}", flush=True) # progress marker: number of frames to extract
 
-    all_spectra = multi_extraction_loops(vnum, norm=norm, knots=knots, plot=plot, specmode=specmode, pl_sep_px=pl_sep_px, nthreads=nruns, all_rows=all_rows)
+    all_spectra = multi_extraction_loops(vnum, norm=norm, knots=knots, plot=plot, specmode=specmode, pl_sep_px=pl_sep_px, nthreads=nruns, all_rows=all_rows, flat=args.flat)
 
     if all_rows:
         # Rows that have data in each frame (a short frame simply contributes to fewer rows; the final output has every row that at least one frame has)

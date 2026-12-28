@@ -17,6 +17,7 @@ from .reduce import get_reducer, reducer_for, resolve
 
 log = logging.getLogger("sothis")
 
+FLAT = "cr2res_util_normflat_Open_master_flat.fits"  # as in PSF_subtraction_all_rows.py
 EXTRACTION = Path(__file__).resolve().parents[1] / "extraction"
 
 
@@ -49,6 +50,8 @@ def extract_observation(cfg: Config, dirs: ObservationDirs, force: bool = False)
             f"{dirs.name}: no cr2res_util_calib_science_AmB_indiv_*.fits in {dirs.extr}. "
             "The reduction's last stages (individual frames, A-B subtraction) have not run."
         )
+    if ex.apply_flat:
+        require(dirs.extr / FLAT, "'extract: apply_flat:' needs the normalised flat made by 'sothis reduce'.")
     obs_num = 2 * len(frames)  # AmB + BmA frames
     for label, em in _jobs(ex):
         # A marker exists while the script runs and is removed when it succeeds, so
@@ -74,6 +77,7 @@ def extract_observation(cfg: Config, dirs: ObservationDirs, force: bool = False)
                 "-k", _flag(ex.uniform_knots),
                 "-s", _flag(ex.check_plots),
                 "-obs_num", str(obs_num),
+                *(["--flat"] if ex.apply_flat else []),
                 "-em", *em,
             ],
             cwd=dirs.extr,

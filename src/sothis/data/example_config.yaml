@@ -48,6 +48,7 @@ extract:                   # skipped for pycrires and HiRISE nights, whose reduc
   normalised_total_flux: true
   uniform_knots: true
   check_plots: false
+  apply_flat: false        # true: divide the single L and M exposures by the normalised flat
 
 analyse:                   # preprocess -> merge -> model -> CCF -> plot
   spectra: auto            # auto (follow the extraction) | planets | all_rows | both

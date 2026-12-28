@@ -202,3 +202,11 @@ mask for every order, so only the bad pixels of the last order of each detector
 were kept. Now those of all orders are. The mask is made early in the reduction, so
 to use it for a night reduced before, run `sothis reduce --clean`, `sothis extract --force` and
 `sothis analyse --force`.
+
+## L and M: single exposures are not divided by the flat
+
+The reduction makes a normalised flat, but the single A-B exposures that the PSF
+subtraction uses are not divided by it. `extract: apply_flat: true` does that, for the flux and
+the errors, and leaves out the bad pixels of the flat. It is off by default, so
+that spectra stay comparable with older ones. After changing it run `sothis extract --force` and
+`sothis analyse --force`, for all nights that are combined.
