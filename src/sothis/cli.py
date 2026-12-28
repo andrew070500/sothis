@@ -7,6 +7,7 @@
     sothis extract betapic.yaml         extr/ -> planet spectra        (PSF subtraction)
     sothis analyse betapic.yaml         spectra -> CCF (planets) or CCF maps (all rows)
     sothis run    betapic.yaml          all three, skipping what is already done
+    sothis retrieve betapic.yaml        merged planet spectra -> free retrieval (BeAR, optional install)
 
 reduce, extract and run take --jobs N to process N nights at the same time.
 With several nights the console shows one line per finished step (full output
@@ -99,6 +100,11 @@ def cmd_check(args) -> int:
     print("Extraction libs:  ", ", ".join(f"{m} {_module(m)}" for m in ("lmfit", "orbitize", "h5py")))
     print("Analysis libs:    ", ", ".join(
         f"{m} {_module(m)}" for m in ("petitRADTRANS", "pybaselines", "pyperclip", "PyAstronomy", "pyarrow")))
+    from .stages.retrieve import missing
+
+    lacking = missing()
+    print("Retrieval:        ", "ready" if not lacking else
+          f"not installed ({', '.join(lacking)} missing); optional, only for '{TOOL_NAME} retrieve'")
     print("Analysis:         ", " + ".join(cfg.analysis_modes()), "spectra;",
           f"{len(cfg.analyse.models)} model(s);",
           "telluric cut on" if cfg.analyse.cut_tellurics else "telluric cut off")
@@ -190,6 +196,14 @@ def cmd_analyse(args) -> int:
     return 0
 
 
+def cmd_retrieve(args) -> int:
+    """``sothis retrieve``: free retrieval with BeAR (optional install; ``--force`` starts over)."""
+    from .stages import retrieve
+
+    retrieve.run_stage(_load(args), force=args.force)
+    return 0
+
+
 def cmd_run(args) -> int:
     """``sothis run``: reduce, extract and analyse in turn, skipping work that is already done."""
     from .stages import analyse, extract, reduce
@@ -243,6 +257,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--steps", nargs="+", metavar="STEP",
                     help="collect tellurics preprocess merge model ccf plot")
     sp.add_argument("--force", action="store_true")
+    sp = add("retrieve", cmd_retrieve, "free retrieval of a planet's atmosphere (BeAR, optional install)")
+    sp.add_argument("--force", action="store_true", help="start over instead of continuing or keeping an earlier run")
     sp = add("run", cmd_run, "reduce, extract and analyse, skipping finished work")
     sp.add_argument("--only", nargs="+", metavar="OBS")
     sp.add_argument("-j", "--jobs", type=int, default=1, metavar="N",

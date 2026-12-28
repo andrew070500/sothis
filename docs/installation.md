@@ -51,6 +51,7 @@ The extras can also be installed separately:
 | `crires_lm` | `sothis reduce` with the CRIRES+ L/M reducer | scikit-image (plus esorex, installed separately) |
 | `extract` | `sothis extract` (PSF subtraction, planet positions) | pandas, lmfit, h5py, orbitize |
 | `analyse` | `sothis analyse` (models, CCF) | pandas, petitRADTRANS, pybaselines, pyperclip, PyAstronomy, astroquery, pyarrow |
+| `retrieve` | `sothis retrieve` (free retrieval), optional and not in `all`; also needs BeAR, see [retrieval.md](retrieval.md) | pandas, h5py, pyarrow, pybaselines, nautilus-sampler, corner |
 | `dev` | tests and linting | pytest, black, ruff, pre-commit |
 
 **petitRADTRANS** compiles Fortran code when it is installed, so it needs a

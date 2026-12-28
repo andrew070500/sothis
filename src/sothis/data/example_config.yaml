@@ -80,3 +80,11 @@ analyse:                   # preprocess -> merge -> model -> CCF -> plot
                            # night_weights (equal | snr), noise (auto | largest | anti);
                            # all_rows only: workers, pixel_scale_arcsec (0.056), center_row (0), map_weights (equal | sensitivity | likelihood | snr)
   show: false
+
+# retrieve:                # free retrieval (sothis retrieve): optional install, every key in docs/retrieval.md
+#   name: retrieval        # results in <project>/retrieval/<name>
+#   species: [H2O, CO]
+#   profile: nodes         # nodes (free temperatures) | eddington (T_int and k_IR)
+#   skip: []               # nights or band letters to leave out, e.g. [H]
+#   priors: {}             # e.g. {log_g: 4.18, log_CO: [-10, -1]}
+#   cores: 0               # 0 = half of the machine

@@ -14,6 +14,7 @@ file (see [configuration.md](configuration.md)); every command takes that file.
 | `sothis reduce <config>` | reduces the raw frames with the reducer chosen in the config |
 | `sothis extract <config>` | stellar PSF subtraction and extraction of planet / slit-row spectra |
 | `sothis analyse <config>` | preprocess, merge, build models, cross-correlate, plot |
+| `sothis retrieve <config>` | free retrieval of the planet's atmosphere, optional install ([retrieval.md](retrieval.md)) |
 | `sothis run <config>` | `reduce`, then `extract`, then `analyse`, skipping finished work |
 
 Options:
@@ -22,7 +23,7 @@ Options:
 |---|---|---|
 | `--only OBS [OBS ...]` | reduce, extract, run | only these observation folders (e.g. `2022-04-11_M4368`) |
 | `--clean` | reduce | delete the `raw/` and `extr/` folders SOTHIS made and start again (your ESO download is never touched) |
-| `--force` | extract, analyse | redo work whose outputs already exist |
+| `--force` | extract, analyse, retrieve | redo work whose outputs already exist |
 | `--steps STEP [...]` | analyse | run only these analysis steps (always in pipeline order) |
 | `-j N`, `--jobs N` | reduce, extract, run | process N nights at the same time (see below) |
 | `-v`, `--verbose` | all | more log output |

@@ -145,6 +145,57 @@ class AnalyseConfig:
     notes: list[str] = field(default_factory=list)  # messages about old keys
 
 
+@dataclass
+class RetrieveConfig:
+    """The ``retrieve:`` section: free retrieval of one planet with BeAR (``sothis retrieve``, optional install)."""
+    name: str = "retrieval"  # folder below <project>/retrieval; another name keeps an earlier run
+    planet: int = 0  # which extracted planet: 0 is the first
+    species: list[str] = field(default_factory=lambda: ["H2O", "CO"])  # H2O, CO, 13CO, ...; H2O__POKAZATEL picks a line list
+    profile: str = "nodes"  # nodes: free temperatures; eddington: T_int and k_IR, as the CCF templates
+    clouds: bool = False  # one grey cloud
+    priors: dict[str, Any] = field(default_factory=dict)  # parameter: [lowest, highest], or a number to fix it
+    skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
+    flux_scale: str = "night"  # one free flux scale per night, or all: the same for all nights
+    limb_darkening: float = 0.81
+    resolution: float = 100_000  # resolving power of the spectrograph
+    star_file: Path | None = None  # default: analyse.model_options.star_file
+    opacities: Path | None = None  # petitRADTRANS's input_data folder; default: the one petitRADTRANS uses
+    sampling: int = 4  # every n-th wavelength of the opacity files (R = 1e6)
+    levels: int = 60  # pressure levels, 100 to 1e-6 bar
+    live_points: int = 1000
+    effective_samples: int = 5000
+    cores: int = 0  # models computed at the same time on a CPU; 0: half of the machine's cores
+    gpu: bool = False  # BeAR on an NVIDIA GPU (driver 580 or newer)
+    seed: int | None = None
+
+
+def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
+    """Raise :class:`ConfigError` for values that can't work."""
+    for key in ("species", "skip"):
+        value = getattr(r, key)
+        setattr(r, key, [str(x) for x in ([value] if isinstance(value, str) else value or [])])
+    if not r.species or len(set(r.species)) != len(r.species):
+        raise ConfigError("retrieve.species must be a list of different molecules")
+    if r.profile not in ("nodes", "eddington"):
+        raise ConfigError("retrieve.profile must be nodes or eddington")
+    if r.flux_scale not in ("night", "all"):
+        raise ConfigError("retrieve.flux_scale must be night or all")
+    r.priors = r.priors or {}
+    if not isinstance(r.priors, dict):
+        raise ConfigError("retrieve.priors is a mapping: {log_g: [3.5, 5]}")
+    try:  # YAML reads 1e5 as text
+        r.limb_darkening, r.resolution = float(r.limb_darkening), float(r.resolution)
+        for key in ("planet", "sampling", "levels", "live_points", "effective_samples", "cores"):
+            setattr(r, key, int(getattr(r, key)))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"retrieve: {exc}") from exc
+    if min(r.sampling, r.live_points, r.effective_samples) < 1 or r.levels < 10 or min(r.cores, r.planet) < 0:
+        raise ConfigError("retrieve: sampling, levels, live_points, effective_samples, cores or planet is too small")
+    if not str(r.name) or "/" in str(r.name) or str(r.name).startswith("."):
+        raise ConfigError("retrieve.name must be a plain folder name")
+    return r
+
+
 def _subtract_section(value: Any, base: Path) -> SubtractConfig | None:
     """Parse ``analyse.subtract``: a name, a list of names, or a mapping with ``models:`` and options."""
     if not value:
@@ -280,7 +331,7 @@ class Config:
 
     Load with ``Config.load("betapic.yaml")``. Holds the target, its planets, the
     project folder SOTHIS writes into, the observations and the ``reduce``,
-    ``extract`` and ``analyse`` sections; reducer-specific sections (e.g.
+    ``extract``, ``analyse`` and ``retrieve`` sections; reducer-specific sections (e.g.
     ``pycrires:``) stay in ``extra``.
     """
     path: Path
@@ -292,6 +343,7 @@ class Config:
     reduce: ReduceConfig = field(default_factory=ReduceConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     analyse: AnalyseConfig = field(default_factory=AnalyseConfig)
+    retrieve: RetrieveConfig = field(default_factory=RetrieveConfig)
     extra: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
@@ -371,6 +423,7 @@ class Config:
             reduce=section("reduce", ReduceConfig),
             extract=section("extract", ExtractConfig),
             analyse=_analyse_section(raw.pop("analyse", None), base),
+            retrieve=_check_retrieve(section("retrieve", RetrieveConfig, ("star_file", "opacities"))),
             extra=raw,
         )
         cfg._normalise_extract()

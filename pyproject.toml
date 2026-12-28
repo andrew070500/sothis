@@ -87,6 +87,18 @@ analyse = [
     "pyarrow",
 ]
 
+# Optional and not part of "all": free retrievals (sothis retrieve) with BeAR.
+# Linux only. Compiles BeAR for CPU and NVIDIA GPUs; runs without a GPU too.
+# Install from the SOTHIS folder: pip install ./packaging/bear && pip install -e ".[retrieve]"
+retrieve = [
+    "pandas",
+    "h5py",
+    "pyarrow",
+    "pybaselines",
+    "nautilus-sampler",
+    "corner",
+]
+
 all = ["sothis[crires_lm,extract,analyse]"]
 
 

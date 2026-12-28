@@ -35,6 +35,7 @@ recipes (pyesorex/pycpl are not needed). `sothis check` says what is missing.
 sothis init betapic.yaml          # writes a commented config; fill in project + observations
 sothis check betapic.yaml         # reads FITS headers, checks inputs and tools, runs nothing
 sothis run betapic.yaml           # reduce -> extract -> analyse
+sothis retrieve betapic.yaml      # free retrieval with BeAR (optional install, docs/retrieval.md)
 sothis status betapic.yaml        # how far each observation got
 ```
 

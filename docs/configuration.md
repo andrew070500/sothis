@@ -212,3 +212,5 @@ analyse:
 | `pixel_scale_arcsec` | `0.056` | all rows only: arcsec per slit pixel, for the map axis |
 | `center_row` | `0` | all rows only: row offset of the star |
 | `map_weights` | `equal` | all rows only: `equal` (every observation counts equally, each scaled by its noise, same weights in all rows), `snr` (each row weights the observations by its own S/N squared, which raises noise peaks too), `sensitivity` (observations that respond more to a fake planet count more, which can also raise false peaks; takes twice as long) or `likelihood` (every pixel counts by its own noise and the nights are added; assumes the model has the same strength in every night; needs `all_rows_frame: system`). Rerun ccf with `--force` after changing it |
+
+See [retrieval.md](retrieval.md) for the `retrieve:` section (free retrieval, optional install).
