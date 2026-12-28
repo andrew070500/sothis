@@ -10,7 +10,8 @@ either: every piece has its own error scale s, already replaced above by its bes
 value s^2 = chi2 / N. Both are set to their best value and not sampled, so
 they cost no parameters. If the radius R (Jupiter radii) is a parameter, ``a`` is no longer
 free: lnL loses ((a - R^2) / (error R^2))^2 / 2, with the relative error of the flux calibration,
-for all nights but those of ``free_flux``. Noise that is correlated between pixels is not accounted for: the
+for all nights but those of ``free_flux``. ``noise_factor`` F divides lnL of the spectra by F^2: noise
+that is shared between pixels and leftovers of the reduction make the formal lnL too large. Noise that is correlated between pixels is not accounted for: the
 uncertainties of the result are too small by some amount.
 """
 
@@ -26,8 +27,8 @@ class Likelihood:
     """Compares a model spectrum on ``grid`` with all pieces of ``data``."""
 
     def __init__(self, data: list[Piece], grid: Grid, flux_scale: str = "night", flux_error: float = 0.1,
-                 free_flux: list[str] | None = None):
-        self.data, self.grid, self.flux_error = data, grid, flux_error
+                 free_flux: list[str] | None = None, noise_factor: float = 1.0):
+        self.data, self.grid, self.flux_error, self.weight = data, grid, flux_error, 1 / noise_factor ** 2
         self.nights = sorted({p.night for p in data})
         self.group = np.array([self.nights.index(p.night) if flux_scale == "night" else 0 for p in data])
         self.n_scales = int(self.group.max()) + 1
@@ -58,6 +59,7 @@ class Likelihood:
         """Best flux scales, error scales and lnL (relative to no planet) for one model."""
         expected = 0.0 if radius is None else radius ** 2
         tie = 0.0 * self.tied if radius is None else self.tied / (self.flux_error * expected) ** 2
+        tie = tie / self.weight  # relative to the formal lnL, which is multiplied by the weight at the end
         models = self.filtered(spectrum, velocity)
         fm = np.array([(p.flux * m * w).sum() for p, m, w in zip(self.data, models, self.over_e2)])
         mm = np.array([(m * m * w).sum() for m, w in zip(models, self.over_e2)])
@@ -75,9 +77,9 @@ class Likelihood:
         bottom = np.bincount(self.group, mm / s2, self.n_scales) + tie
         penalty = 0.5 * float((tie * (scale - expected) ** 2).sum())
         with np.errstate(divide="ignore"):
-            return {"lnl": float((-0.5 * self.n * np.log(s2)).sum()) - self.lnl0 - penalty, "scale": scale,
-                    "scale_error": 1 / np.sqrt(bottom), "error_scale": np.sqrt(s2),
-                    "piece_lnl": -0.5 * self.n * np.log(s2) + 0.5 * self.n * np.log(self.ff / self.n)}
+            return {"lnl": self.weight * (float((-0.5 * self.n * np.log(s2)).sum()) - self.lnl0 - penalty), "scale": scale,
+                    "scale_error": 1 / np.sqrt(bottom * self.weight), "error_scale": np.sqrt(s2),
+                    "piece_lnl": self.weight * 0.5 * self.n * np.log(self.ff / self.n / s2)}
 
     def __call__(self, spectrum: np.ndarray, velocity: float, radius: float | None = None) -> float:
         value = self.fit(spectrum, velocity, radius)["lnl"]

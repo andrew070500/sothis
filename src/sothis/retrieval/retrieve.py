@@ -158,7 +158,7 @@ class Retrieval:
             self.photometry = Photometry(settings["photometry"], self.model.planet.wavelength, self.model.star,
                                          self.model.grid.step)
         self.likelihood = Likelihood(data, self.model.grid, settings["flux_scale"], settings.get("flux_error", 0.1),
-                                     settings.get("free_flux"))
+                                     settings.get("free_flux"), settings.get("noise_factor", 1.0))
 
     def parameters(self, values) -> dict[str, float]:
         """All parameters by name, the fixed ones included."""

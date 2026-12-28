@@ -59,6 +59,7 @@ retrieve:
 | `flux_scale` | `night` | `all`: one flux scale for all nights |
 | `flux_error` | 0.1 | how far the flux of a night may be off (0.1 = 10%); only used if `priors` has a `radius` |
 | `free_flux` | [] | nights or band letters whose flux scale stays free although there is a `radius`: spectra with an uncertain brightness |
+| `noise_factor` | 1 | the ln(likelihood) of the spectra is divided by its square, see below |
 | `photometry` | [] | measured planet / star contrast in broad bands: a list of `{wavelengths: [nm, nm], contrast: , error: }`; needs a `radius` in `priors` |
 | `limb_darkening`, `resolution` | 0.81, 100000 | |
 | `star_file` | that of `analyse: model_options:` | spectrum of the star |
@@ -117,7 +118,10 @@ In `<project>/retrieval/<name>/`:
 
 ## Limits
 
-- Noise that is correlated between pixels is not modelled: the uncertainties are too small by some amount.
+- Noise that is correlated between pixels is not modelled: the uncertainties are too small by some amount. To correct
+  for it, move the best fit in velocity over the spectra of the star's other side with one flux scale of either sign, and take the
+  scatter of `±sqrt(2 × gain in lnL)`. It is 1 for random noise. Use the value as `noise_factor`. This also gives `photometry` and
+  Gaussian priors their proper weight.
 - Lines weakened by the reduction are not corrected here.
 - Scattering is not included: BeAR's solver used here (short characteristics) only takes absorption and emission. The
   cloud is grey (the same opacity at all wavelengths) and only absorbs. Rayleigh scattering is very weak at 1.4 to 5 µm; scattering by cloud particles may not be.

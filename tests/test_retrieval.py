@@ -172,6 +172,11 @@ def test_radius_ties_the_flux_scales(tmp_path):
     one = Likelihood(like.data, like.grid, flux_error=0.1, free_flux=["2025-01-02_K2166"])(2 * contrast, 0.0, 1.5)
     assert free - one == pytest.approx(0.5 * 5 ** 2, abs=1)  # the other night is 50% too faint: 5 sigma
     assert Likelihood(like.data, like.grid, free_flux=["K"])(2 * contrast, 0.0, 1.5) == pytest.approx(free)
+    weak = Likelihood(like.data, like.grid, flux_error=0.1, noise_factor=4)
+    assert weak(contrast, 0.0) == pytest.approx(free / 16)
+    # the calibration keeps its full weight: with little weight on the lines the scales go to the radius
+    pulled, before = (x.fit(2 * contrast, 0.0, 1.5) for x in (weak, like))
+    assert (pulled["scale"] > before["scale"]).all() and pulled["lnl"] > weak.weight * before["lnl"] - 25
     loose = Likelihood(like.data, like.grid, flux_error=1e3)
     assert loose(2 * contrast, 0.0, 1.5) == pytest.approx(free, abs=0.01)
 
@@ -292,7 +297,7 @@ def test_config_section(tmp_path):
     r = config(tmp_path, species="H2O", skip="H", resolution="1e5", opacities="data").retrieve
     assert (r.species, r.skip, r.resolution, r.opacities) == (["H2O"], ["H"], 1e5, tmp_path / "data")
     assert config(tmp_path).retrieve.species == ["H2O", "CO"]
-    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
+    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"noise_factor": 0.5}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
                   {"sampling": 0}, {"levels": "many"}):
         with pytest.raises(ConfigError, match="retrieve"):
             config(tmp_path, **wrong)

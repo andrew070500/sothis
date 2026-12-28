@@ -158,6 +158,7 @@ class RetrieveConfig:
     skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
     flux_scale: str = "night"  # one free flux scale per night, or all: the same for all nights
     flux_error: float = 0.1  # relative error of the flux calibration per night; only used if priors has a radius
+    noise_factor: float = 1.0  # how much larger the real scatter is than random noise; ln L of the spectra is divided by its square
     photometry: list[dict] = field(default_factory=list)  # {wavelengths: [nm, nm], contrast, error}; needs a radius in priors
     free_flux: list[str] = field(default_factory=list)  # nights or band letters whose flux scale stays free of the radius
     limb_darkening: float = 0.81
@@ -206,12 +207,15 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
         raise ConfigError("retrieve.priors is a mapping: {log_g: [3.5, 5]}")
     try:  # YAML reads 1e5 as text
         r.limb_darkening, r.resolution, r.flux_error = float(r.limb_darkening), float(r.resolution), float(r.flux_error)
+        r.noise_factor = float(r.noise_factor)
         for key in ("planet", "sampling", "levels", "live_points", "effective_samples", "cores"):
             setattr(r, key, int(getattr(r, key)))
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"retrieve: {exc}") from exc
     if min(r.sampling, r.live_points, r.effective_samples) < 1 or r.levels < 10 or min(r.cores, r.planet) < 0:
         raise ConfigError("retrieve: sampling, levels, live_points, effective_samples, cores or planet is too small")
+    if not r.noise_factor >= 1:
+        raise ConfigError("retrieve.noise_factor must be 1 or larger")
     if not r.flux_error > 0:
         raise ConfigError("retrieve.flux_error must be above 0 (0.1 = 10%)")
     if not str(r.name) or "/" in str(r.name) or str(r.name).startswith("."):

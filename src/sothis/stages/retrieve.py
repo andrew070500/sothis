@@ -53,7 +53,7 @@ def settings_of(cfg: Config) -> dict:
         "tables": str(folder / "opacity_tables"), "opacities": str(r.opacities) if r.opacities else None,
         "star_file": str(star) if star else None, "species": r.species, "profile": r.profile, "clouds": bool(r.clouds),
         "priors": r.priors, "skip": r.skip, "flux_scale": r.flux_scale, "flux_error": r.flux_error, "free_flux": r.free_flux,
-        "photometry": r.photometry,
+        "photometry": r.photometry, "noise_factor": r.noise_factor,
         "epsilon": r.limb_darkening,
         "resolution": r.resolution, "sampling": r.sampling, "levels": r.levels, "live_points": r.live_points,
         "effective_samples": r.effective_samples, "gpu": bool(r.gpu), "seed": r.seed,
