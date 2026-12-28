@@ -1,0 +1,25 @@
+# Orbits SOTHIS uses for the velocity of a planet, instead of what the NASA Exoplanet Archive has today.
+# Each one comes whole from one paper that says whose argument of periastron it gives.
+# `target: orbits:` in a config takes the same keys and wins over this file.
+
+bet Pic b:
+  reference: Lacour et al. 2021 (A&A 654, L2)
+  period: 8623                   # days
+  eccentricity: 0.103
+  inclination: 89.0              # degrees
+  argument_of_periastron: 199.3  # degrees
+  omega_of: planet               # planet, or star (then SOTHIS adds 180 degrees)
+  periastron_time: 2465243.5     # JD
+  star_mass: 1.75                # solar masses
+  planet_mass: 11.9              # Jupiter masses
+
+bet Pic c:
+  reference: Lacour et al. 2021 (A&A 654, L2)
+  period: 1221
+  eccentricity: 0.32
+  inclination: 88.95
+  argument_of_periastron: 66.0
+  omega_of: planet
+  periastron_time: 2459888.5
+  star_mass: 1.75
+  planet_mass: 8.89
