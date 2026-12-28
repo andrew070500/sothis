@@ -29,6 +29,15 @@ def _path(value: str | None, base: Path) -> Path | None:
     return p if p.is_absolute() else (base / p).resolve()
 
 
+def wip_system(target: str) -> str:
+    """Star name as whereistheplanet writes it: lower case, no spaces or dots.
+
+    beta Pic is betapic there, also when the target has its NASA archive name (bet Pic).
+    """
+    name = "".join(target.lower().replace(".", "").replace("*", "").split())
+    return "betapic" if name in ("betpic", "betapic", "betpictoris", "betapictoris") else name
+
+
 def band_of(setting: str | None) -> str:
     """Band group of a CRIRES+ setting: 'LM' for L/M settings (reduced and analysed together), else its letter (K, H, J, Y)."""
     letter = (setting or "?").strip()[:1].upper()
@@ -396,9 +405,7 @@ class Config:
             raise ConfigError(f"extract.apply_flat must be true or false, not {ex.apply_flat!r}")
         if ex.planets is None:
             named = [m for m in modes if m != "all"]
-            ex.planets = named or [
-                "".join(self.target.lower().replace(".", "").split()) + p for p in self.planets
-            ]
+            ex.planets = named or [wip_system(self.target) + p for p in self.planets]
 
     # ------------------------------------------------------------------
     def reducer_for(self, setting: str | None, obs: "Observation | None" = None, hirise: bool = False) -> str:

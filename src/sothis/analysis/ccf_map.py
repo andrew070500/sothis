@@ -594,7 +594,8 @@ def expected_position(planet: str, dates: list[str], frame: str,
                     seps.append(known)
             sep = float(np.mean(seps)) / 1000.0
         except Exception as exc:  # noqa: BLE001
-            print(f"Expected planet separation not available ({exc})")
+            print(f"WARNING: the position of {planet} (arcsec) is not drawn in the map: {exc}. "
+                  "Set extract: planets: to its whereistheplanet name, e.g. [betapicb]")
     print(f"Expected position of {planet}: velocity {v_exp} km/s, separation {sep} arcsec")
     return v_exp, sep, v_tel
 

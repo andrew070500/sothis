@@ -143,7 +143,7 @@ numpy build sets the last digits (about 1e-15) of the spectra.
 | key | default | meaning |
 |---|---|---|
 | `extraction` | `all_rows` | `planets` (optimal extraction at each planet and its mirror position), `all_rows` (every slit row), `both` |
-| `planets` | target name + planet letters | `whereistheplanet` names, e.g. `[betapicb, betapicc]` |
+| `planets` | target name + planet letters (bet Pic becomes `betapic`) | `whereistheplanet` names, e.g. `[betapicb, betapicc]` |
 | `normalised_total_flux` | `true` | fit the 2D PSF spline against normalised total flux per column (`false`: against wavelength) |
 | `uniform_knots` | `true` | spline knots on a uniform grid |
 | `check_plots` | `false` | write diagnostic plots during PSF subtraction |
