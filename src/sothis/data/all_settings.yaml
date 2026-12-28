@@ -10,6 +10,18 @@ target:
   name: bet Pic              # example, required: star, as the NASA Exoplanet Archive writes it
   planets: [b]               # planet letters; the first one is analysed
   systemic_velocity: null    # km/s, positive = moving away; null = 20.5 for beta Pic, REQUIRED for any other star
+  orbits: {}                 # orbits for the planets' velocities; SOTHIS has beta Pic b and c, others come from the NASA archive (sign uncertain)
+  # orbits:                  # all keys but reference are needed, all from one paper; example numbers
+  #   bet Pic d:
+  #     period: 8600                   # days
+  #     eccentricity: 0.1
+  #     inclination: 89                # degrees
+  #     argument_of_periastron: 20     # degrees
+  #     omega_of: star                 # whose angle the paper gives: star | planet
+  #     periastron_time: 2456656       # Julian date
+  #     star_mass: 1.8                 # solar masses
+  #     planet_mass: 9                 # Jupiter masses
+  #     reference: null                # paper, only as a note
 
 project: ~/SOTHIS-projects/betapic   # example, required: folder SOTHIS writes everything into (no spaces)
 

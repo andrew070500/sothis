@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from sothis import cli, config
+from sothis import cli, config, orbit
 from sothis.adapters.hirise import reducer as hirise
 from sothis.adapters.pycrires import reducer as pycrires
 from sothis.adapters.pycrires import worker
@@ -17,7 +17,7 @@ TEXT = cli.ALL_SETTINGS.read_text()
 def section(name: str) -> set[str]:
     """Keys below top-level ``name``, commented alternatives included."""
     body = re.search(rf"^{name}:.*?\n(.*?)(?=^\w|\Z)", TEXT, re.S | re.M).group(1)
-    return set(re.findall(r"^\s+(?:- |# {1,3}(?:- )?)?(\w+): ", body + " ", re.M)) | set(
+    return set(re.findall(r"^\s+(?:- |# {1,5}(?:- )?)?(\w+): ", body + " ", re.M)) | set(
         re.findall(r"^\s+(?:# )?(\w+):\s*(?:#.*)?$", body, re.M))
 
 
@@ -26,7 +26,7 @@ def fields(kls) -> set[str]:
 
 
 @pytest.mark.parametrize("name, wanted", [
-    ("target", {"name", "planets", "systemic_velocity"}),
+    ("target", {"name", "planets", "systemic_velocity", "orbits"} | orbit.KEYS),
     ("observations", fields(config.Observation)),
     ("reduce", fields(config.ReduceConfig)),
     ("pycrires", set(worker.DEFAULTS) | pycrires.LOCAL_KEYS),
@@ -45,7 +45,7 @@ def test_values_are_the_defaults():
     cfg = config.Config.load(cli.ALL_SETTINGS)
     assert dataclasses.asdict(cfg.reduce) == dataclasses.asdict(config.ReduceConfig())
     plain = config.Config.from_dict({"target": "bet Pic", "project": "x"}, cli.ALL_SETTINGS.parent)
-    assert cfg.extract == plain.extract and cfg.systemic_velocity == plain.systemic_velocity
+    assert cfg.extract == plain.extract and (cfg.systemic_velocity, cfg.orbits) == (plain.systemic_velocity, plain.orbits)
     options = {"models", "model_options", "preprocess_options", "merge_options", "ccf_options"}
     for f in fields(config.AnalyseConfig) - options:
         assert getattr(cfg.analyse, f) == getattr(plain.analyse, f), f
