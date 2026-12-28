@@ -30,6 +30,7 @@ from .layout import ProjectLayout
 from .runner import StepFailed, log, setup_logging
 
 EXAMPLE = Path(__file__).resolve().parent / "data" / "example_config.yaml"
+ALL_SETTINGS = EXAMPLE.with_name("all_settings.yaml")
 
 
 def _load(args, logfile: bool = True) -> Config:
@@ -42,12 +43,12 @@ def _load(args, logfile: bool = True) -> Config:
 
 
 def cmd_init(args) -> int:
-    """``sothis init``: copy the example config to the given path (never overwrites). Returns the exit code."""
+    """``sothis init``: copy the example config (``--all``: the one with every setting) to the given path (never overwrites). Returns the exit code."""
     dest = Path(args.config)
     if dest.exists():
         print(f"{dest} already exists; not overwriting it.")
         return 1
-    shutil.copy(EXAMPLE, dest)
+    shutil.copy(ALL_SETTINGS if args.all else EXAMPLE, dest)
     print(f"Wrote {dest}. Fill in 'project' and 'observations', then run: {TOOL_NAME} check {dest}")
     return 0
 
@@ -235,7 +236,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.set_defaults(func=func)
         return sp
 
-    add("init", cmd_init, "write an example config")
+    sp = add("init", cmd_init, "write an example config")
+    sp.add_argument("--all", action="store_true", help="with every possible setting, its default and what it does")
     add("check", cmd_check, "check config, inputs and tools without running anything")
     add("status", cmd_status, "show progress per observation")
     sp = add("reduce", cmd_reduce, "reduce raw frames with the reducer set in the config")

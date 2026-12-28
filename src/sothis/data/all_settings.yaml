@@ -1,0 +1,175 @@
+# Every setting SOTHIS knows. "sothis init <file> --all" writes this file.
+#
+# The values are the defaults unless the comment says "example". You can delete any line: SOTHIS then
+# uses the default. null = not set. Lines that start with "# " and a key are alternatives that can't be
+# active at the same time as the others, or would change something; remove the "# " to use one.
+# Paths may start with ~ and are otherwise relative to this file. Unknown keys are refused.
+# More about each setting: docs/configuration.md and docs/retrieval.md.
+
+target:
+  name: bet Pic              # example, required: star, as the NASA Exoplanet Archive writes it
+  planets: [b]               # planet letters; the first one is analysed
+  systemic_velocity: null    # km/s, positive = moving away; null = 20.5 for beta Pic, REQUIRED for any other star
+
+project: ~/SOTHIS-projects/betapic   # example, required: folder SOTHIS writes everything into (no spaces)
+
+observations:                # one entry per night and wavelength setting; every key can be used in every entry
+  - raw: ~/ESO/2022-04-05_M4368      # example: folder downloaded from ESO, only read. A pattern (~/ESO/*) = one entry per folder
+    name: null               # folder name in the project; null = <date>_<setting>. A night without raw needs it
+    setting: null            # e.g. M4368; null = from the headers, needed if the folder holds several
+    exposure_time: null      # seconds (DIT); null = from the headers, needed if the folder holds several
+    skip: false              # true: leave this night out
+    reducer: null            # crires_lm | pycrires | hirise for this night; null = reduce: reducer
+
+# ------------------------------------------------------------------ sothis reduce
+reduce:
+  reducer: auto              # auto (L, M: crires_lm; K, H, J, Y: pycrires; HiRISE: hirise) | crires_lm | pycrires | hirise
+  molecfit_backend: auto     # auto | native-patched | container | native | homebrew-clean
+  mf_wlc_max: 0.03           # molecfit: limit on the wavelength coefficients
+  gdas_profile: auto         # molecfit: auto (download the night's atmosphere) | none (monthly average; made fits fail on Linux)
+  molecfit_plugins: null     # folder with esorex's molecfit plugins; null = found under Homebrew
+  clean: false               # true: delete SOTHIS's raw/ and extr/ first and start over
+
+pycrires:                    # K, H, J and Y nights only
+  python: null               # Python of another environment that has pycrires; null = SOTHIS's own
+  extraction: null           # planets | all_rows | both; null = extract: extraction
+  planets: null              # whereistheplanet names, e.g. [betapicb]; null = extract: planets
+  nod: AB                    # AB (both nod positions, combined) | A | B
+  processes: 0               # processes of the first wavelength correction; 0 = half of the cores
+  verbose: true              # full output of the ESO recipes
+  extraction_1d: false       # true: also let the ESO recipe extract the 1D spectrum
+  pwv: 1.0                   # mm of water vapour in the sky model used for the wavelengths
+  max_separation: 2.0        # arcsec along the slit that are kept
+  wavecal_accuracy: [0.02, 0.005, 0.001]   # accuracy of the successive wavelength corrections
+  starlight_window: 501      # pixels: smoothing window when the star's light is removed
+  telluric_mask: [0.6, 1.6]  # pixels with a normalised flux outside this range are masked
+  svd_broadening_kernel: true   # fit the line broadening when the star's light is removed
+  n_modes: 5                 # PCA components removed
+  restore_row_scale: true    # undo pycrires' division of every row by its scatter (false: K fluxes are not contrasts)
+  exclude_planet_rows: false # true: find the PCA components without the planet's rows (keeps very little of the planet's signal)
+  pixel_scale: 0.056         # arcsec per pixel along the slit
+  chunk_size: 100            # pixels per piece of the measured PSF
+  n_psf_rows: 5              # central rows used for the PSF
+  separations_mas: {}        # e.g. {betapicb: 350}: separation in mas (signed) instead of whereistheplanet's
+  seed: 0                    # whereistheplanet draws random orbits; a fixed seed gives the same position every time
+  clean_calibs: false        # true: delete pycrires' calibration files at the end
+
+hirise:                      # HiRISE nights only; {night} = observation folder name
+  config: ~/hirise/{night}/config.yml     # example, required: hipipe's list of star, companion and background frames
+  calib: ~/hirise/{night}/calib           # example, required: processed daily calibrations (holds final/)
+  models: ~/Models/Spectra   # example, required: folder that holds BT-NextGen/
+  sky: null                  # folder with SkyCalc files; null = hipipe downloads them
+  parameters: {}             # hipipe's own ReductionParameters, e.g. {extract_window_star: 60, extract_window_comp: 60}
+  hipipe: null               # git checkout of another hipipe version; null = the installed one
+  commit: null               # stop if hipipe is not this version
+  python: null               # Python of another environment that has hipipe's dependencies
+
+# ----------------------------------------------------------------- sothis extract
+extract:
+  extraction: all_rows       # planets (planet and mirror position) | all_rows (every slit row, for maps) | both
+  planets: null              # whereistheplanet names, e.g. [betapicb, betapicc]; null = target name + planet letters
+  modes: null                # old form of the two settings above, still accepted
+  normalised_total_flux: true   # fit the PSF against the normalised total flux (false: against wavelength)
+  uniform_knots: true        # spline knots at equal distances
+  check_plots: false         # true: extra plots of the PSF subtraction
+  apply_flat: false          # L and M. true: divide the single exposures by the flat
+  script: PSF_subtraction_all_rows
+
+# ----------------------------------------------------------------- sothis analyse
+analyse:
+  spectra: auto              # auto (follow the extraction) | planets | all_rows | both. sothis retrieve needs planets or both
+  planet_names: null         # NASA Exoplanet Archive names, one per extracted planet; null = "<target> <planet>"
+  cut_tellurics: false       # true: find the telluric lines in the star and cut them out
+  subtract_star_lines: false # true: fit and subtract the star's leftover lines (tested in L and M)
+  check_wavelengths: true    # L and M: correct pieces whose telluric lines are in the wrong place
+  leave_out_bad_orders: true # L and M: leave out orders without light or with errors far too small
+  errors: extracted          # extracted | scatter (one factor per spectrum: errors match the real scatter)
+  all_rows_frame: system     # system (0 km/s = star) | planet
+  all_rows_skip: []          # nights or band letters left out of the detection map only, e.g. [K]
+  models:                    # CCF templates; [] by default. Two examples:
+    - file: ~/SOTHIS-projects/models/template_species-H2O_vmr-2.00e-04_planet-b.csv   # a finished model
+      planet: bet Pic b      # only for this planet; leave out = the one in the file name, else all
+    - species: [CO]          # built with petitRADTRANS
+      vmr: [1e-4]            # volume mixing ratios, one per species
+      planet: null
+      options: {}            # model_options for this entry only, e.g. {radius: 1.2}
+  subtract: null             # null = nothing. Short form: [H2O]. Long form with every option:
+  # subtract:
+  #   models: [H2O]          # species of an entry in models, or a csv
+  #   nights: []             # nights or band letters to subtract from; [] = all
+  #   min_snr: 5.0           # nights with a weaker detection are left as they are
+  #   factors: {}            # e.g. {2022-04-05_M4368: 0.9}: fixed factor instead of a fitted one (single model only)
+  model_options:             # for models built from species and vmr
+    wl_range: [1000, 6000]   # nm
+    T_int: 0                 # K; 0 = literature value
+    radius: 0                # Jupiter radii; 0 = literature value
+    log_g: 0                 # cm/s2; 0 = literature value
+    k_IR: 0.005              # infrared opacity of the temperature profile, cm2/g
+    rot: 0                   # rotation v sin i, km/s; 0 = none
+    epsilon: 0.81            # limb darkening
+    star_file: ~/SOTHIS-projects/star/star.dat   # example: wavelength [Angstrom] and log10 flux [erg/cm2/s/A] at 1 AU. Leave out = no star
+  preprocess_options:
+    std_treshold: 4          # sigma for outliers
+    peak_width: 2            # pixels removed on both sides of an outlier
+    crop_nm: 0.8             # nm cut from both ends of every piece
+    chunk_gap: 1000          # a gap this many times the mean step starts a new piece
+    min_points: 100          # spectra with fewer points are dropped
+  merge_options:
+    chunk_gap: 1000          # the same for the merged table
+  ccf_options:
+    min_rv: 0.5              # skip nights where the planet's velocity is below this fraction of its largest
+    vel_linspace: [-300, 300, 601]   # first and last velocity [km/s], number of steps
+    err_weight: true         # weight by the noise
+    anti_SNR: true           # noise from the other side of the star
+    night_weights: equal     # equal | snr
+    noise: auto              # auto | largest | anti
+    # the rest is for detection maps (all_rows) only
+    # workers: 16            # processes; leave out = all cores
+    pixel_scale_arcsec: 0.056
+    center_row: 0            # row of the star
+    map_weights: equal       # equal | sensitivity | likelihood | snr
+  show: false                # true: open the plots in windows
+
+# ---------------------------------------- sothis retrieve (optional install, needs BeAR)
+retrieve:
+  name: retrieval            # results in <project>/retrieval/<name>; a new name keeps the earlier run
+  planet: 0                  # which extracted planet: 0 = first
+  species: [H2O, CO]         # each gets a free abundance. H2O__POKAZATEL picks a line list
+  profile: nodes             # nodes (free temperature at 7 pressures) | eddington (T_int and k_IR, as in the CCF models)
+  clouds: false              # true: one grey cloud, 3 more parameters
+  skip: []                   # nights or band letters to leave out, e.g. [H]
+  flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
+  limb_darkening: 0.81
+  resolution: 100000         # resolving power of the spectrograph
+  star_file: null            # null = analyse: model_options: star_file
+  opacities: null            # petitRADTRANS's input_data folder (line lists of the molecules); null = the one petitRADTRANS uses
+  sampling: 4                # use every 4th wavelength of the line lists (1 = all, 4 times slower)
+  levels: 60                 # pressure levels between 100 and 1e-6 bar
+  live_points: 1000          # more = finer and slower
+  effective_samples: 5000    # size of the final sample
+  cores: 0                   # models computed at the same time; 0 = half of the machine
+  gpu: false                 # true: NVIDIA GPU, driver 580 or newer (not tested yet)
+  seed: null                 # a number makes a run repeatable
+  priors:                    # [lowest, highest]: every value in between is equally likely. One number: fixed
+    log_H2O: [-10, -1]       # log10 of the volume mixing ratio; one line per species, named exactly as in species
+    log_CO: [-10, -1]
+    log_g: [3.5, 5]          # log10 of the gravity, cm/s2
+    vsini: [1, 50]           # rotation, km/s
+    velocity: [-20, 20]      # km/s, on top of the planet's calculated velocity
+    # with profile: nodes
+    T_bottom: [1000, 8000]   # K, at 100 bar
+    T_ratio_1: [0.3, 1]      # temperature at 4.6 bar divided by the one at 100 bar
+    T_ratio_2: [0.3, 1]      # at 0.22 bar, divided by the one at 4.6 bar
+    T_ratio_3: [0.3, 1]      # at 0.01 bar, and so on
+    T_ratio_4: [0.3, 1]      # at 4.6e-4 bar
+    T_ratio_5: [0.3, 1]      # at 2.2e-5 bar
+    T_ratio_6: [0.3, 1]      # at 1e-6 bar
+    # with profile: eddington (then remove the T_ lines above)
+    # T_int: [500, 3000]     # K
+    # log_k_IR: [-4, 0.5]    # cm2/g
+    # with clouds: true
+    # log_P_cloud: [-4, 1.5] # base of the cloud, bar
+    # log_k_cloud: [-4, 2]   # opacity at the base, cm2/g
+    # f_sed: [0, 10]         # how fast the cloud thins out above its base
+  # Fixed in the code, not settings: running mean of 301 pixels that removes the continuum, outliers beyond
+  # 4 sigma left out, He/H2 = 0.158, abundances constant with height, temperature never rising with height.

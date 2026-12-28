@@ -4,6 +4,8 @@ One YAML file per target. Paths may start with `~` and are relative to the
 config file otherwise. `sothis init <file>` writes a commented example
 (the same as [examples/betapic.yaml](../examples/betapic.yaml)); unknown keys
 are rejected with a message that lists the allowed ones.
+`sothis init <file> --all` writes a config with every setting there is, its default and
+what it does ([all_settings.yaml](../src/sothis/data/all_settings.yaml)).
 
 ## `target`
 
