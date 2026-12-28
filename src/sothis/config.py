@@ -413,6 +413,10 @@ class Config:
                     data[k] = _path(data[k], base)
             return kls(**data)
 
+        known = ("target", "project", "observations", "reduce", "pycrires", "hirise", "extract", "analyse", "retrieve")
+        unknown = [str(k) for k in raw if k not in known]
+        if unknown:
+            raise ConfigError(f"unknown sections {sorted(unknown)}; allowed: {list(known)}")
         cfg = cls(
             path=path or base / "config.yaml",
             target=str(target["name"]),

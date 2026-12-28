@@ -69,3 +69,11 @@ def test_priors_are_the_defaults():
 def test_init_all(tmp_path):
     assert cli.main(["init", str(tmp_path / "a.yaml"), "--all"]) == 0
     assert (tmp_path / "a.yaml").read_text() == TEXT
+
+
+def test_misspelled_section_is_refused():
+    raw = {"target": "bet Pic", "project": "x"}
+    with pytest.raises(config.ConfigError, match="unknown sections.*retreive"):
+        config.Config.from_dict({**raw, "retreive": {}}, cli.ALL_SETTINGS.parent)
+    assert set(config.Config.from_dict({**raw, "pycrires": {}, "hirise": {}}, cli.ALL_SETTINGS.parent).extra) == {
+        "pycrires", "hirise"}
