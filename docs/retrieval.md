@@ -114,6 +114,8 @@ In `<project>/retrieval/<name>/`:
 
 - Noise that is correlated between pixels is not modelled: the uncertainties are too small by some amount.
 - Lines weakened by the reduction are not corrected here.
+- Scattering is not included: BeAR's solver used here (short characteristics) only takes absorption and emission. The
+  cloud is grey (the same opacity at all wavelengths) and only absorbs. Rayleigh scattering is very weak at 1.4 to 5 µm; scattering by cloud particles may not be.
 - The abundances don't change with height, and hydrogen and helium fill what the molecules leave.
 - The star's spectrum is not shifted by its velocity relative to the planet.
 - Above the hottest temperature of an opacity file (often 3000 to 3500 K) its last table is used. In a K-band
