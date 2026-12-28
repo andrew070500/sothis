@@ -50,12 +50,40 @@ MIN_CENTRE_FRACTION = 0.7 # Below this fraction of good centres the median posit
 EDGE_PERCENTILE = 0.5 # The slit edges are taken as the 0.5 / 99.5 percentiles of rho (robust against stray edge pixels)
 
 
-def make_fluxlist(dataname,countname,calibname,reprname,normname,iext,order):
+GAIN = 2.15        # electrons per count
+RON = 5.99 * GAIN  # read noise of one readout, electrons (upper limit)
+
+
+def noise_image(countnames, iext):
+    """Error of every pixel of detector ``iext`` in an A-B (or B-A) image, in counts.
+
+    ``countnames``: the raw frames it was made of (both nod positions). Their photon and read
+    noise add up. A raw frame is the mean of NDIT readouts, so its variance is divided by NDIT.
+    """
+    variance = 0.0
+    for name in countnames:
+        with fits.open(name) as hdul:
+            counts, ndit = hdul[iext].data.astype(float), number_of_readouts(hdul[0].header, name)
+        variance = variance + (np.abs(counts)*GAIN + RON*RON)/ndit
+    return np.sqrt(variance)/GAIN
+
+
+def number_of_readouts(header, name=''):
+    """NDIT of a raw frame; 1, with a warning, if the header has no usable value."""
+    ndit = header.get('ESO DET NDIT')
+    try:
+        if int(ndit) >= 1: return int(ndit)
+    except (TypeError, ValueError): pass
+    print(f"[WARNING]: {name}: no valid ESO DET NDIT in the header ({ndit!r}); its errors are computed for NDIT = 1")
+    return 1
+
+
+def make_fluxlist(dataname,countnames,calibname,reprname,normname,iext,order):
     """Turn one extension/order of an A-B frame into a list of calibrated pixels.
 
-    Reads the data frame (``dataname``), its raw count frame (``countname``, for
-    the noise), and the A/B trace-wave tables (``calibname``, ``reprname``; the
-    wavelength solution is their mean). Returns an (N, 7) array with one row per
+    Reads the data frame (``dataname``), the raw frames of both nod positions it was
+    made of (``countnames``, for the noise), and the A/B trace-wave tables (``calibname``,
+    ``reprname``; the wavelength solution is their mean). Returns an (N, 7) array with one row per
     pixel inside the slit: x, y, rho [px from the trace centre], flux, error,
     wavelength [nm] and flux normalised by the column total.
     """
@@ -92,14 +120,8 @@ def make_fluxlist(dataname,countname,calibname,reprname,normname,iext,order):
     nodthrow = header["ESO SEQ CUMOFFSETY"] # Nod throw in pixels; positive means the slit goes up so the trace goes down. Note: The nod throw is not actually used in the code currently.
     data_hdul.close()
 
-    count_hdul = fits.open(countname) # Read the frame with original counts
-    countframe = count_hdul[iext].data
-    count_hdul.close()
-
-    # Make an uncertainty image based on the count frame
-    gain = 2.15
-    ron_e = 5.99*gain # Upper limit
-    eframe = np.sqrt(np.abs(countframe)*gain + ron_e*ron_e)/gain
+    # Make an uncertainty image based on the raw frames
+    eframe = noise_image(countnames, iext)
 
     norm_hdul = fits.open(normname)
     normer = norm_hdul[iext].data
@@ -330,7 +352,7 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
 
     normname = 'cr2res_obs_nodding_extracted_combined.fits'
     dataname = 'cr2res_util_calib_science_'+lead_letter+'m'+bg_letter+'_indiv_'+str(framenr)+'.fits'
-    countname = '../raw/'+get_count_name(lead_letter,framenr)
+    countnames = ['../raw/'+get_count_name(letter,framenr) for letter in (lead_letter, bg_letter)]
     calibname = 'cr2res_obs_nodding_trace_wave_'+lead_letter+'.fits'
     reprname = 'cr2res_obs_nodding_trace_wave_'+bg_letter+'.fits'
 
@@ -358,7 +380,7 @@ def extraction_loop(iframenr, pl_sep_px, specmode, norm, knots, plot, nhalf, all
             print([iext,order,framenr])
 
             try:
-                xyrfeln, wlstep = make_fluxlist(dataname, countname, calibname, reprname, normname, iext, map_order)
+                xyrfeln, wlstep = make_fluxlist(dataname, countnames, calibname, reprname, normname, iext, map_order)
             except IndexError:
                 print(f'[WARNING]: Chip {iext}, order {order} not avaiable')
                 continue

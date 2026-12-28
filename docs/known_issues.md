@@ -163,3 +163,19 @@ star with the telluric model of the night and corrects the wrong pieces in the
 preprocess step. The extracted `.dat` files keep the original wavelengths, so
 correct them too (`sothis.analysis.wavelength_check`) if you use them outside
 SOTHIS.
+
+## L and M: errors of the wrong size (fixed 2026-12-28)
+
+The errors of an A-B exposure came from one of its two raw frames only, and did
+not know that a raw frame is the mean of NDIT readouts. With NDIT = 1 they were
+about 1.4 times too small; with NDIT readouts they were too large by
+the square root of NDIT / 2. The variances of both raw frames are now added
+and each is divided by its NDIT, read from the header (`ESO DET NDIT`). With
+NDIT = 1 nothing is divided; if the keyword is missing or not a positive
+number, NDIT = 1 is used and a warning says so.
+
+Errors matter for weights, likelihoods and fits; an S/N measured from the
+scatter of a CCF hardly depends on them. They hold the photon and read noise only, so
+the real scatter can still be larger (`analyse: errors: scatter`).
+Nights extracted before keep the old errors until `sothis extract --force`,
+followed by `sothis analyse --force`.
