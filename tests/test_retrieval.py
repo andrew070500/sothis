@@ -185,6 +185,18 @@ def test_masked_pixels_are_left_out(tmp_path):
     assert sum(len(p.flux) for p in pieces) == 2100 and max(p.error.max() for p in pieces) < 1
 
 
+def test_photometry_is_the_contrast_of_the_covered_part():
+    wave = np.r_[2000 * np.exp(np.arange(5000) * 1e-5), 2200 * np.exp(np.arange(5000) * 1e-5)]
+    contrast = np.where(wave < 2150, 1e-4, 3e-4)
+    bands = [{"wavelengths": [2000, 2100], "contrast": 4e-4, "error": 1e-5}, {"wavelengths": [2205, 2300], "contrast": 1.2e-3, "error": 1e-4}]
+    seen = retrieve.Photometry(bands, wave, np.ones(len(wave)), 1e-5)
+    assert seen.model(contrast, 2.0) == pytest.approx([4e-4, 1.2e-3]) and seen.lnl(contrast, 2.0) == pytest.approx(0)
+    assert seen.covered == pytest.approx([1, 1], abs=0.01)
+    assert retrieve.Photometry(bands[:1], wave, np.ones(len(wave)), 1e-5).lnl(1.1 * contrast, 2.0) == pytest.approx(-8)
+    with pytest.raises(ValueError, match="cover only 0%"):
+        retrieve.Photometry([{**bands[0], "wavelengths": [2400, 2500]}], wave, np.ones(len(wave)), 1e-5)
+
+
 def test_velocity_is_positive_for_a_receding_planet(tmp_path):
     wave = 2300 * np.exp(np.arange(6000) * 2e-6)
     contrast = 1e-4 * np.exp(-0.5 * ((wave - wave[3000]) / 0.03) ** 2)
@@ -205,6 +217,15 @@ def test_priors():
     free, fixed = retrieve.parameter_ranges({**SETTINGS, "priors": {"log_g": 4.18, "log_CO": [-6, -2]}})
     assert fixed == {"log_g": 4.18} and free["log_CO"] == (-6, -2) and "log_g" not in free
     assert "radius" not in free and retrieve.parameter_ranges({**SETTINGS, "priors": {"radius": [1.2, 1.8]}})[0]["radius"] == (1.2, 1.8)
+    given = {**SETTINGS, "priors": {"log_g": {"mean": 4.2, "error": 0.1}}}
+    assert retrieve.parameter_ranges(given)[0]["log_g"] == pytest.approx((3.7, 4.7))
+    drawn = np.array([retrieve._unit_to_range(np.array([u, u]), np.array([[3.7, 4.7], [0, 2]]), np.array([[4.2, 0.1], [np.nan] * 2]))
+                      for u in (0.15866, 0.5, 0.84134)])
+    assert drawn[:, 0] == pytest.approx([4.1, 4.2, 4.3], abs=1e-3) and drawn[1, 1] == 1
+    with pytest.raises(ValueError, match="log_g.*mean"):
+        retrieve.parameter_ranges({**SETTINGS, "priors": {"log_g": {"mean": 4.2}}})
+    with pytest.raises(ValueError, match="photometry needs a radius"):
+        retrieve.parameter_ranges({**SETTINGS, "photometry": [1], "priors": {}})
     with pytest.raises(ValueError, match="radius"):
         retrieve.parameter_ranges({**SETTINGS, "priors": {"radius": 0}})
     with pytest.raises(ValueError, match="unknown.*log_NH3"):
@@ -230,10 +251,12 @@ def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path, cloudy
                            "log_H2O": [-6, -2], "log_CO": [-6, -2], "velocity": [-15, 15]}}
     if cloudy:  # with a radius: only the first night's brightness is known
         settings |= {"clouds": True, "flux_error": 0.05, "free_flux": ["2025-01-02_K2166"]}
-        settings["priors"] |= CLOUDY | {"radius": [0.5, 2.0]}
+        settings["priors"] |= CLOUDY | {"radius": [0.5, 2.0], "log_g": {"mean": 4.2, "error": 0.05}}
     model = retrieve.Model(settings, tables)
     truth = {"log_H2O": -3.5, "log_CO": -3.0, "log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0} | CLOUDY
     contrast = model.contrast(truth)
+    if cloudy:
+        settings["photometry"] = [{"wavelengths": REGION[0], "contrast": float(contrast.mean()), "error": float(contrast.mean() / 20)}]
     wave = model.planet.wavelength * (1 + 4 / forward.C_KMS)
     nights = {"2025-01-01_K2166": 1.0, "2025-01-02_K2166": 2.0}
     fake_nights(wave, contrast, nights, [0.1 * np.ptp(contrast)] * 2).to_csv(tmp_path / "m.csv", index=False)
@@ -269,7 +292,7 @@ def test_config_section(tmp_path):
     r = config(tmp_path, species="H2O", skip="H", resolution="1e5", opacities="data").retrieve
     assert (r.species, r.skip, r.resolution, r.opacities) == (["H2O"], ["H"], 1e5, tmp_path / "data")
     assert config(tmp_path).retrieve.species == ["H2O", "CO"]
-    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
+    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
                   {"sampling": 0}, {"levels": "many"}):
         with pytest.raises(ConfigError, match="retrieve"):
             config(tmp_path, **wrong)

@@ -158,6 +158,7 @@ class RetrieveConfig:
     skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
     flux_scale: str = "night"  # one free flux scale per night, or all: the same for all nights
     flux_error: float = 0.1  # relative error of the flux calibration per night; only used if priors has a radius
+    photometry: list[dict] = field(default_factory=list)  # {wavelengths: [nm, nm], contrast, error}; needs a radius in priors
     free_flux: list[str] = field(default_factory=list)  # nights or band letters whose flux scale stays free of the radius
     limb_darkening: float = 0.81
     resolution: float = 100_000  # resolving power of the spectrograph
@@ -172,6 +173,20 @@ class RetrieveConfig:
     seed: int | None = None
 
 
+def _check_band(band: Any) -> dict[str, Any]:
+    """One entry of ``retrieve.photometry`` with plain numbers."""
+    try:
+        low, high = (float(x) for x in band["wavelengths"])
+        checked = {"wavelengths": [low, high], "contrast": float(band["contrast"]), "error": float(band["error"])}
+        good = 0 < low < high and checked["error"] > 0 and set(band) == set(checked)
+    except (KeyError, TypeError, ValueError):
+        good = False
+    if not good:
+        raise ConfigError("retrieve.photometry: every entry needs wavelengths: [nm, nm], contrast (planet / star) and "
+                          f"error, not {band}")
+    return checked
+
+
 def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
     """Raise :class:`ConfigError` for values that can't work."""
     for key in ("species", "skip", "free_flux"):
@@ -183,6 +198,7 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
         raise ConfigError("retrieve.profile must be nodes or eddington")
     if r.flux_scale not in ("night", "all"):
         raise ConfigError("retrieve.flux_scale must be night or all")
+    r.photometry = [_check_band(b) for b in r.photometry or []]
     if r.free_flux and r.flux_scale == "all":
         raise ConfigError("retrieve.free_flux needs flux_scale: night")
     r.priors = r.priors or {}

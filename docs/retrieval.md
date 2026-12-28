@@ -44,6 +44,7 @@ retrieve:
   priors:
     log_g: 4.18              # a number fixes a parameter
     log_CO: [-10, -1]        # [lowest, highest]
+    vsini: {mean: 20, error: 1}   # a measured value: Gaussian
 ```
 
 | key | default | |
@@ -58,6 +59,7 @@ retrieve:
 | `flux_scale` | `night` | `all`: one flux scale for all nights |
 | `flux_error` | 0.1 | how far the flux of a night may be off (0.1 = 10%); only used if `priors` has a `radius` |
 | `free_flux` | [] | nights or band letters whose flux scale stays free although there is a `radius`: spectra with an uncertain brightness |
+| `photometry` | [] | measured planet / star contrast in broad bands: a list of `{wavelengths: [nm, nm], contrast: , error: }`; needs a `radius` in `priors` |
 | `limb_darkening`, `resolution` | 0.81, 100000 | |
 | `star_file` | that of `analyse: model_options:` | spectrum of the star |
 | `opacities` | petitRADTRANS's own setting | `input_data` folder of petitRADTRANS |
@@ -93,6 +95,9 @@ trusted and are fitted for every model instead of being sampled:
   night has to be radius² within `flux_error`. Use this, and `clouds: true`, if the radius comes
   out wrong. It needs a `star_file` and spectra that are true planet / star contrasts, with the lines that the
   reduction weakened corrected.
+- The filter also removes the planet's continuum, so nothing in the spectra tells how bright it is. If the brightness is known
+  from images, give it as `photometry`. Each band is a box, compared where the spectra cover it. The mass is best used as a Gaussian
+  prior on `log_g`.
 - **Size of the errors**, one factor per piece of spectrum (one order on one detector).
 
 The likelihood, with N pixels and that best factor, is `-N/2 ln(chi2/N)`.

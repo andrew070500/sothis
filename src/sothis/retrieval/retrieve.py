@@ -46,22 +46,39 @@ REPORT_SECONDS = 300
 NODE_PRESSURE = np.logspace(2, -6, 7)  # bar, T_bottom at the first one
 
 
+def gaussian_priors(settings: dict) -> dict[str, tuple[float, float]]:
+    """{parameter: (mean, error)} of the priors given as ``{mean: .., error: ..}``."""
+    found = {}
+    for name, value in (settings.get("priors") or {}).items():
+        if isinstance(value, dict):
+            if set(value) != {"mean", "error"} or not float(value["error"]) > 0:
+                raise ValueError(f"retrieve.priors.{name}: give {{mean: number, error: number above 0}}, not {value}")
+            found[name] = (float(value["mean"]), float(value["error"]))
+    return found
+
+
 def parameter_ranges(settings: dict) -> tuple[dict[str, tuple[float, float]], dict[str, float]]:
-    """(free parameters with their uniform range, fixed parameters) of a run."""
+    """(free parameters with their range, fixed parameters) of a run. Gaussian priors: mean +- 5 errors."""
     ranges: dict = {f"log_{s}": VMR_PRIOR for s in settings["species"]}
     ranges |= PROFILES[settings["profile"]] | PRIORS | (CLOUD_PRIORS if settings["clouds"] else {})
     given = settings.get("priors") or {}
     unknown = set(given) - set(ranges) - {"radius"}  # used only if given, see likelihood.py
     if unknown:
         raise ValueError(f"retrieve.priors: unknown {sorted(unknown)}; this run has {[*ranges, 'radius']}")
-    free, fixed = {}, {}
+    free, fixed, gaussian = {}, {}, gaussian_priors(settings)
     for name, value in {**ranges, **given}.items():
         if isinstance(value, (int, float)):
             fixed[name] = float(value)
+        elif name in gaussian:
+            mean, error = gaussian[name]
+            free[name] = (mean - 5 * error, mean + 5 * error)
         elif len(value) == 2 and float(value[0]) < float(value[1]):
             free[name] = (float(value[0]), float(value[1]))
         else:
-            raise ValueError(f"retrieve.priors.{name}: give [lowest, highest] or one number, not {value}")
+            raise ValueError(f"retrieve.priors.{name}: give [lowest, highest], {{mean: , error: }} or one number, "
+                             f"not {value}")
+    if settings.get("photometry") and not {"radius"} & {*free, *fixed}:
+        raise ValueError("retrieve.photometry needs a radius in priors")
     if min(free.get("radius", [fixed.get("radius", 1)])) <= 0:
         raise ValueError("retrieve.priors.radius: Jupiter radii, above 0")
     return free, fixed
@@ -98,6 +115,36 @@ class Model:
         return self.flux(p) / self.star
 
 
+class Photometry:
+    """Measured planet / star contrasts in broad bands, compared with the model where it is calculated.
+
+    ``bands``: list of {wavelengths: [nm, nm], contrast, error}. Every band is taken as a box.
+    """
+
+    def __init__(self, bands: list[dict], wavelength: np.ndarray, star: np.ndarray, step: float):
+        self.bands, self.weights = bands, []
+        self.measured = np.array([b["contrast"] for b in bands], float)
+        self.error = np.array([b["error"] for b in bands], float)
+        self.covered = []
+        for band in bands:
+            low, high = band["wavelengths"]
+            inside = (wavelength >= low) & (wavelength <= high)
+            self.covered.append(float((wavelength[inside] * step).sum() / (high - low)))
+            if self.covered[-1] < 0.1:
+                raise ValueError(f"retrieve.photometry: the spectra cover only {100 * self.covered[-1]:.0f}% of "
+                                 f"{low:g} to {high:g} nm")
+            weight = np.where(inside, star * wavelength, 0)  # equal steps in ln(wavelength)
+            self.weights.append(weight / weight.sum())
+
+    def model(self, contrast: np.ndarray, radius: float) -> np.ndarray:
+        """Contrast in every band, for ``contrast`` of a planet of 1 Jupiter radius."""
+        return radius ** 2 * np.array([w @ contrast for w in self.weights])
+
+    def lnl(self, contrast: np.ndarray, radius: float) -> float:
+        """ln(likelihood) of the measurements, 0 for a perfect match."""
+        return float(-0.5 * (((self.model(contrast, radius) - self.measured) / self.error) ** 2).sum())
+
+
 class Retrieval:
     """Model and data of one run; ``lnl`` is what the sampler calls."""
 
@@ -106,6 +153,10 @@ class Retrieval:
         self.free, self.fixed = parameter_ranges(settings)
         self.names = list(self.free)
         self.model = Model(settings, tables)
+        self.photometry = None
+        if settings.get("photometry"):
+            self.photometry = Photometry(settings["photometry"], self.model.planet.wavelength, self.model.star,
+                                         self.model.grid.step)
         self.likelihood = Likelihood(data, self.model.grid, settings["flux_scale"], settings.get("flux_error", 0.1),
                                      settings.get("free_flux"))
 
@@ -118,7 +169,10 @@ class Retrieval:
         p = self.parameters(values)
         if sum(10 ** p[f"log_{s}"] for s in self.model.species) > 0.5:
             return -1e100  # no longer an atmosphere of hydrogen and helium
-        value = self.likelihood(self.model.contrast(p), p["velocity"], p.get("radius"))
+        contrast = self.model.contrast(p)
+        value = self.likelihood(contrast, p["velocity"], p.get("radius"))
+        if self.photometry:
+            value += self.photometry.lnl(contrast, p["radius"])
         return float(value)
 
 
@@ -137,12 +191,14 @@ def sample(run: Retrieval, folder: Path, cores: int) -> dict:
     global _RUN
     _RUN = run
     ranges, settings = np.array(list(run.free.values())), run.settings
+    gaussian = gaussian_priors(settings)
+    normal = np.array([gaussian.get(name, (np.nan, np.nan)) for name in run.names])
     if cores > 1:
         run.model.planet.load_all()
     pool = multiprocessing.get_context("fork").Pool(cores) if cores > 1 else None
     try:
         sampler = Sampler(_unit_to_range, _lnl, n_dim=len(ranges), n_live=settings["live_points"], pool=pool,
-                          seed=settings["seed"], prior_kwargs={"ranges": ranges}, filepath=folder / "checkpoint.hdf5",
+                          seed=settings["seed"], prior_kwargs={"ranges": ranges, "normal": normal}, filepath=folder / "checkpoint.hdf5",
                           n_batch=max(cores, 1) * max(1, round(100 / max(cores, 1))))
         if sampler.n_like:
             log.info("continuing after %d models", sampler.n_like)
@@ -160,8 +216,12 @@ def sample(run: Retrieval, folder: Path, cores: int) -> dict:
             "evaluations": int(sampler.n_like), "effective": float(sampler.n_eff)}
 
 
-def _unit_to_range(unit, ranges):
-    return ranges[:, 0] + unit * (ranges[:, 1] - ranges[:, 0])
+def _unit_to_range(unit, ranges, normal):
+    from scipy.special import ndtri
+
+    values = ranges[:, 0] + unit * (ranges[:, 1] - ranges[:, 0])
+    gaussian = normal[:, 0] + normal[:, 1] * ndtri(np.clip(unit, 1e-7, 1 - 1e-7))
+    return np.where(np.isnan(normal[:, 0]), values, gaussian)
 
 
 def quantiles(x: np.ndarray, weights: np.ndarray, q=(0.16, 0.5, 0.84)) -> np.ndarray:
@@ -222,12 +282,21 @@ def write_results(run: Retrieval, result: dict, folder: Path) -> dict:
         "lnz": result["lnz"], "evaluations": result["evaluations"], "effective_samples": result["effective"],
         "parameters": {}, "fixed": run.fixed,
     }
+    gaussian = gaussian_priors(run.settings)
+    if run.photometry:
+        seen = run.photometry.model(run.model.contrast(best), best["radius"])
+        summary["photometry"] = [{**b, "best_fit": m, "covered": c}
+                                 for b, m, c in zip(run.photometry.bands, seen, run.photometry.covered)]
     for i, name in enumerate(run.names):
         low, mid, high = quantiles(points[:, i], weights)
         lo, hi = run.free[name]
         edge = min(mid - lo, hi - mid) < 0.05 * (hi - lo) or low - lo < 0.02 * (hi - lo) or hi - high < 0.02 * (hi - lo)
         summary["parameters"][name] = {"median": mid, "minus": mid - low, "plus": high - mid, "best_fit": best[name],
                                        "prior": [lo, hi], "at_prior_edge": bool(edge)}
+        if name in gaussian:
+            shift = (mid - gaussian[name][0]) / gaussian[name][1]
+            summary["parameters"][name] |= {"prior": dict(zip(("mean", "error"), gaussian[name])),
+                                            "at_prior_edge": bool(abs(shift) > 2)}
     (folder / "summary.json").write_text(json.dumps(summary, indent=1, default=float) + "\n")
     night_table(run, fit, run.model.contrast(best)).to_csv(folder / "nights.csv", index=False, float_format="%.5g")
 
@@ -267,6 +336,9 @@ def describe(summary: dict) -> str:
     for name, v in summary["parameters"].items():
         lines.append(f"  {name:14} {v['median']:9.3f}  +{v['plus']:.3f} -{v['minus']:.3f}   best fit {v['best_fit']:.3f}"
                      + ("   REACHES THE EDGE OF ITS PRIOR" if v["at_prior_edge"] else ""))
+    for b in summary.get("photometry", []):
+        lines.append(f"  {b['wavelengths'][0]:g}-{b['wavelengths'][1]:g} nm: planet / star {b['best_fit']:.2e}, measured "
+                     f"{b['contrast']:.2e} +- {b['error']:.1e}")
     return "\n".join(lines)
 
 

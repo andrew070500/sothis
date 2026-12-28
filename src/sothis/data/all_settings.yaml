@@ -153,6 +153,11 @@ retrieve:
   flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
   flux_error: 0.1            # 0.1 = 10%: how far the flux of a night may be off; only used if priors has a radius
   free_flux: []              # nights or band letters whose flux scale the radius does not set, e.g. [H]
+  photometry: []             # measured brightness of the planet in broad bands; needs a star_file and a radius in priors
+  # photometry:
+  #   - wavelengths: [2005, 2355]  # nm, example: Ks
+  #     contrast: 2.2e-4           # planet / star
+  #     error: 0.2e-4
   limb_darkening: 0.81
   resolution: 100000         # resolving power of the spectrograph
   star_file: null            # null = analyse: model_options: star_file
@@ -164,7 +169,8 @@ retrieve:
   cores: 0                   # models computed at the same time; 0 = half of the machine
   gpu: false                 # true: NVIDIA GPU, driver 580 or newer (not tested yet)
   seed: null                 # a number makes a run repeatable
-  priors:                    # [lowest, highest]: every value in between is equally likely. One number: fixed
+  priors:                    # [lowest, highest]: every value in between is equally likely. One number: fixed.
+                             # {mean: 4.18, error: 0.13}: a measured value with its error (Gaussian)
     log_H2O: [-10, -1]       # log10 of the volume mixing ratio; one line per species, named exactly as in species
     log_CO: [-10, -1]
     log_g: [3.5, 5]          # log10 of the gravity, cm/s2
