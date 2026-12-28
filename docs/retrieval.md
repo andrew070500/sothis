@@ -108,6 +108,8 @@ In `<project>/retrieval/<name>/`:
 - Lines weakened by the reduction are not corrected here.
 - The abundances don't change with height, and hydrogen and helium fill what the molecules leave.
 - The star's spectrum is not shifted by its velocity relative to the planet.
+- Above the hottest temperature of an opacity file (often 3000 to 3500 K) its last table is used. In a K-band
+  test this changed the lines by less than 0.2%, because those layers lie below the ones that are seen.
 - Templates exist only at the wavelengths of the data (plus 240 km/s).
 
 ## Speed

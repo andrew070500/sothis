@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from ..analysis.likelihood_map import CLIP_SIGMA, MIN_PIXELS, trusted_pixels
+from ..analysis.pixel_errors import compute_errors
 from ..analysis.star_lines import MIN_ERROR, SMOOTH_PIXELS, pieces
 
 REGION_MARGIN = 0.0008  # relative wavelength margin of the model around the data (240 km/s)
@@ -60,12 +60,6 @@ def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
 
     ``skip``: nights (``<date>_<setting>``) or bands (first letter of the setting) to leave out.
     """
-    # the CCF's choice of errors; its module is a script that expects its own folder on the path
-    scripts = str(Path(__file__).resolve().parents[1] / "analysis" / "scripts")
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)
-    from weighted_ccf_refactored import compute_errors
-
     path = Path(path)
     table = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
     labels = [c.removesuffix(".wavelength") for c in table.columns if c.endswith(".wavelength")]

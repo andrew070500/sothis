@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +31,12 @@ def input_data(tmp_path_factory):
 @pytest.fixture(scope="module")
 def tables(input_data, tmp_path_factory):
     return opacities.build(tmp_path_factory.mktemp("tables"), input_data, ["H2O", "CO"], REGION, sampling=2)
+
+
+def test_retrieval_does_not_need_petitradtrans():
+    code = ("import sys; sys.modules['petitRADTRANS'] = None; sys.modules['pyperclip'] = None; "
+            "import sothis.retrieval.retrieve, sothis.stages.retrieve, sothis.retrieval.plots")
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # ------------------------------------------------------------ opacities
@@ -62,6 +70,7 @@ def test_bear_symbols_are_all_different():
 
 # -------------------------------------------------------------- forward
 def test_broadening_is_that_of_the_ccf_templates(monkeypatch):
+    pytest.importorskip("PyAstronomy")
     monkeypatch.syspath_prepend(str(Path(forward.__file__).parents[1] / "analysis" / "utils"))
     from rotational_broadening import rotational_broadening
 
