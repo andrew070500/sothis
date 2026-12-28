@@ -10,8 +10,9 @@ if __name__ == "__main__":
     sys.path.append(os.getcwd())
 
 
+import os
+
 from astropy import units as u
-from astroquery.simbad import Simbad
 from astropy import constants as const
 from astropy.time import Time
 from astropy.coordinates import SkyCoord, EarthLocation
@@ -22,15 +23,10 @@ import numpy as np
 from utils import Task, Message, cstr
 from petitRADTRANS.planet import Planet
 from petitRADTRANS.physical_constants import r_jup
+from sothis.systemic import ENV, systemic_velocity
 
 
 # Planet data come from petitRADTRANS (NASA Exoplanet Archive).
-# petitRADTRANS and SIMBAD name host stars differently: map them here.
-SIMBAD_HOST_ALIASES = {
-    "bet Pic": "Beta Pic",
-}
-
-
 # Reminder: the data is in CGS units and in degrees for angles and in Julian days for time.
 
 
@@ -125,49 +121,21 @@ class Velocity:
 
         if np.isfinite(eccentricity) and not 0 <= eccentricity < 1:
             raise ValueError(
-                f"{self.planet_name!r} has invalid eccentricity "
+                f"{self.planet_char!r} has invalid eccentricity "
                 f"e={eccentricity}; expected 0 <= e < 1."
             )
 
         if missing:
             raise ValueError(
                 f"Cannot calculate the orbital radial velocity for "
-                f"{self.planet_name!r}. Missing or invalid parameters: "
+                f"{self.planet_char!r}. Missing or invalid parameters: "
                 f"{', '.join(missing)}"
             )
 
 
-    def _get_host_name(self):
-        """Return the host-star name derived from the planet name (e.g. 'bet Pic b' -> 'bet Pic')."""
-        for attribute in (
-            "star_name",
-            "host_name",
-            "hostname",
-        ):
-            host_name = getattr(self.prt_planet, attribute, None)
-
-            if isinstance(host_name, str) and host_name.strip():
-                return host_name.strip()
-
-        # Common exoplanet naming convention:
-        # "bet Pic b" -> "bet Pic"
-        # "HIP 65426 b" -> "HIP 65426"
-        parts = self.planet_name.rsplit(" ", 1)
-
-        if len(parts) == 2 and len(parts[1]) == 1:
-            return parts[0]
-
-        raise ValueError(
-            f"Could not determine the host star from "
-            f"{self.planet_name!r}."
-        )
-
-
     def _get_star_rv(self):
-       """Return the systemic radial velocity of the host star (hard-coded 20.5 km/s, beta Pic)."""
-       # Systemic RV hard-coded for beta Pic (20.5 km/s); the SIMBAD lookup is disabled.
-       vel = 20.5
-       return vel * u.km / u.s
+        """Systemic radial velocity of the host star: the setting ``target: systemic_velocity``, or 20.5 km/s for beta Pic."""
+        return systemic_velocity(self.planet_char, os.environ.get(ENV)) * u.km / u.s
 
 
     def get_dict(self,date:str) -> dict:

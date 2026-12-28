@@ -2,6 +2,7 @@
 
 target:
   name: bet Pic          # used for barycentric/planet velocities (merge step)
+  # systemic_velocity: 20.5   # of the star, km/s (positive = moving away); required for any star but beta Pic
   planets: [b]           # first one is analysed; names as whereistheplanet knows them
 
 # Folder SOTHIS writes everything into. Created if missing.

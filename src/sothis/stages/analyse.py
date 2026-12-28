@@ -39,6 +39,7 @@ import sys
 import time
 from pathlib import Path
 
+from .. import systemic
 from ..config import Config, ConfigError, ModelSpec
 from ..layout import ObservationDirs, ProjectLayout
 from ..runner import StepFailed, require, run
@@ -163,7 +164,9 @@ class Analysis:
             "SOTHIS_RESULTS": str(self.results),
             "SOTHIS_LOGS": str(self.layout.logs),
             "MPLBACKEND": "Agg",
+            systemic.ENV: repr(cfg.systemic_velocity),
         }
+        os.environ[systemic.ENV] = self.env[systemic.ENV]  # for the steps that run in this process
         for note in self.a.notes:
             log.warning("config: %s", note)
 

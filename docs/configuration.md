@@ -9,8 +9,9 @@ are rejected with a message that lists the allowed ones.
 
 | key | default | meaning |
 |---|---|---|
-| `name` | required | star name as SIMBAD / the NASA Exoplanet Archive know it (e.g. `bet Pic`); used for velocities |
+| `name` | required | star name as the NASA Exoplanet Archive knows it (e.g. `bet Pic`); used for velocities |
 | `planets` | `[b]` | planet letters; the first one is used for planet velocity corrections |
+| `systemic_velocity` | 20.5 for beta Pic, required for other stars | radial velocity of the star in km/s relative to the barycentre of the solar system, positive when it moves away from us. Used wherever spectra or models are shifted (merge, CCF, maps; all bands). Take it from the literature: it is not looked up. After changing it rerun `sothis analyse --steps merge ccf plot --force` |
 
 ## `project`
 

@@ -13,6 +13,8 @@ from typing import Any
 
 import yaml
 
+from .systemic import systemic_velocity
+
 
 class ConfigError(ValueError):
     """Raised when the config file is missing a value or has a wrong one."""
@@ -286,6 +288,7 @@ class Config:
     planets: list[str]
     project: Path
     observations: list[Observation]
+    systemic_velocity: float  # of the star, km/s
     reduce: ReduceConfig = field(default_factory=ReduceConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     analyse: AnalyseConfig = field(default_factory=AnalyseConfig)
@@ -313,6 +316,10 @@ class Config:
             target = {"name": target}
         if not target.get("name"):
             raise ConfigError("'target: name:' is required")
+        try:
+            velocity = systemic_velocity(str(target["name"]), target.get("systemic_velocity"))
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
 
         project = _path(raw.pop("project", None), base)
         if project is None:
@@ -360,6 +367,7 @@ class Config:
             planets=[str(p) for p in target.get("planets", ["b"])],
             project=project,
             observations=observations,
+            systemic_velocity=velocity,
             reduce=section("reduce", ReduceConfig),
             extract=section("extract", ExtractConfig),
             analyse=_analyse_section(raw.pop("analyse", None), base),

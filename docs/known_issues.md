@@ -210,3 +210,12 @@ subtraction uses are not divided by it. `extract: apply_flat: true` does that, f
 the errors, and leaves out the bad pixels of the flat. It is off by default, so
 that spectra stay comparable with older ones. After changing it run `sothis extract --force` and
 `sothis analyse --force`, for all nights that are combined.
+
+## Star velocity: the value of beta Pic was used for every star (fixed 2026-12-28)
+
+The velocity corrections (merge, CCF, detection maps) used 20.5 km/s, the
+systemic velocity of beta Pic, whatever the target. It is now a setting,
+`target: systemic_velocity`. beta Pic does not need it and its results don't
+change. For any other star every `sothis` command stops until it is set. Other stars analysed before
+need `sothis analyse --steps merge ccf plot --force`: their planet and star lines were shifted by the difference
+between the two velocities. SOTHIS does not look the velocity up.

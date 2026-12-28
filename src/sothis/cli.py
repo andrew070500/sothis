@@ -62,7 +62,7 @@ def cmd_check(args) -> int:
 
     cfg = _load(args, logfile=False)
     layout = ProjectLayout(cfg.project)
-    print(f"Target {cfg.target}, planets {cfg.planets}, project {cfg.project}")
+    print(f"Target {cfg.target} ({cfg.systemic_velocity:g} km/s), planets {cfg.planets}, project {cfg.project}")
     problems = 0
     if " " in str(cfg.project):
         problems += 1
