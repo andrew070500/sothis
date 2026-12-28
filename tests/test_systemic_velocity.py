@@ -83,5 +83,5 @@ def test_velocity_class(monkeypatch):
     monkeypatch.setenv(systemic.ENV, "-7.5")
     other = get("AB Pic b")
     assert other["vrad_betapic"] == -7.5
-    assert other["vrad_tot"] - default["vrad_tot"] == pytest.approx(-28)
-    assert other["vrad_planet"] == default["vrad_planet"]
+    star = lambda v: v["vrad_tot"] - v["vrad_planet"]  # noqa: E731  (the two planets have different orbits)
+    assert star(other) - star(default) == pytest.approx(-28)

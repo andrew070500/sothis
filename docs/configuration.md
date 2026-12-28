@@ -12,6 +12,31 @@ are rejected with a message that lists the allowed ones.
 | `name` | required | star name as the NASA Exoplanet Archive knows it (e.g. `bet Pic`); used for velocities |
 | `planets` | `[b]` | planet letters; the first one is used for planet velocity corrections |
 | `systemic_velocity` | 20.5 for beta Pic, required for other stars | radial velocity of the star in km/s relative to the barycentre of the solar system, positive when it moves away from us. Used wherever spectra or models are shifted (merge, CCF, maps; all bands). Take it from the literature: it is not looked up. After changing it rerun `sothis analyse --steps merge ccf plot --force` |
+| `orbits` | orbits of beta Pic b and c built in | orbit used for a planet's velocity, see below |
+
+SOTHIS has the orbits of beta Pic b and c ([orbits.yaml](../src/sothis/data/orbits.yaml), each from one paper).
+For any other planet it takes the orbit from the NASA Exoplanet Archive through petitRADTRANS, and warns: the archive
+does not say if an argument of periastron is the planet's or the star's, 180 degrees apart, and
+the wrong one turns the sign of the planet's velocity around. Better give the orbit yourself, all from one paper:
+
+```yaml
+target:
+  name: my star
+  systemic_velocity: 22.7
+  orbits:
+    my star b:
+      period: 8600                 # days
+      eccentricity: 0.1
+      inclination: 89              # degrees
+      argument_of_periastron: 20   # degrees
+      omega_of: star               # whose angle the paper gives: star or planet
+      periastron_time: 2456656     # Julian date
+      star_mass: 1.8               # solar masses
+      planet_mass: 9               # Jupiter masses
+```
+
+(The numbers are only an example.) A velocity is positive when the planet moves away from us. After changing the orbit
+rerun `sothis analyse --steps merge ccf plot --force`.
 
 ## `project`
 

@@ -1,5 +1,6 @@
 """Radial velocities for a planet on a given date (``Velocity.get``): barycentric,
-systemic and planet orbital velocity, from the NASA Exoplanet Archive orbit via petitRADTRANS.
+systemic and planet orbital velocity. The orbit comes from ``sothis.orbit`` (config or
+data/orbits.yaml); only for planets not listed there from the NASA Exoplanet Archive via petitRADTRANS.
 """
 if __name__ == "__main__":
     import os
@@ -10,6 +11,7 @@ if __name__ == "__main__":
     sys.path.append(os.getcwd())
 
 
+import logging
 import os
 
 from astropy import units as u
@@ -23,7 +25,11 @@ import numpy as np
 from utils import Task, Message, cstr
 from petitRADTRANS.planet import Planet
 from petitRADTRANS.physical_constants import r_jup
+from sothis import orbit as known_orbits
 from sothis.systemic import ENV, systemic_velocity
+
+log = logging.getLogger("sothis")
+_warned = set()  # planets already warned about
 
 
 # Planet data come from petitRADTRANS (NASA Exoplanet Archive).
@@ -80,10 +86,34 @@ class Velocity:
             "observation_loc": EarthLocation.of_site('Paranal')
         }
 
+        self._use_known_orbit()
         self._validate_parameters()
         self.planet["star_rv"] = self._get_star_rv()
 
         Velocity.last_params = {key:val for key,val in self.planet.items()}
+
+
+    def _use_known_orbit(self):
+        """Replace the archive's orbit by the one of the config or of SOTHIS; warn if there is none."""
+        orbit = known_orbits.find(self.planet_char, os.environ.get(known_orbits.ENV))
+        if orbit is None:
+            if self.planet_char not in _warned:
+                _warned.add(self.planet_char)
+                log.warning(
+                    "%s: orbit from the NASA Exoplanet Archive (argument of periastron %.0f degrees), which does not say if "
+                    "that angle is the planet's or the star's. If it is the star's, the planet's velocity has the wrong "
+                    "sign. Give the orbit of one paper in 'target: orbits:' to be sure",
+                    self.planet_char, self.planet["argument_of_periastron"].value)
+            return
+        self.planet.update({
+            "orbital_period": (orbit["period"] * u.day).to(u.year),
+            "excentricity": orbit["eccentricity"],
+            "inclination": orbit["inclination"] * u.deg,
+            "epoch_of_periastron": orbit["periastron_time"] * u.day,
+            "argument_of_periastron": orbit["argument_of_periastron"] * u.deg,
+            "planet_mass": orbit["planet_mass"] * u.M_jup,
+            "star_mass": orbit["star_mass"] * u.M_sun,
+        })
 
 
     def _validate_parameters(self):

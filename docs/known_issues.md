@@ -219,3 +219,14 @@ systemic velocity of beta Pic, whatever the target. It is now a setting,
 change. For any other star every `sothis` command stops until it is set. Other stars analysed before
 need `sothis analyse --steps merge ccf plot --force`: their planet and star lines were shifted by the difference
 between the two velocities. SOTHIS does not look the velocity up.
+
+## Planet velocity: the sign could turn around with a new download (fixed 2026-12-28)
+
+The orbit came from the NASA Exoplanet Archive through petitRADTRANS, which saves it once per
+installation. The archive holds arguments of periastron of the planet's orbit and of the star's, 180 degrees apart,
+and petitRADTRANS takes every number from the paper with the smallest error. For beta Pic b a paper added in
+October 2026 gives the star's angle, so installations that saved the planet after that shift its
+spectra with the wrong sign. SOTHIS now has its own orbits of beta Pic b and c, each from one paper, and the
+setting `target: orbits` for other planets. If you installed petitRADTRANS or deleted its `planet_data` folder since October 2026,
+run `sothis analyse --steps merge ccf plot --force`. Older results of beta Pic b change by at most 0.3 km/s;
+the velocity of beta Pic c changes by up to 6 km/s, because its old orbit mixed two papers.

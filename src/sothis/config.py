@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from .orbit import check as check_orbits
 from .systemic import systemic_velocity
 
 
@@ -289,6 +290,7 @@ class Config:
     project: Path
     observations: list[Observation]
     systemic_velocity: float  # of the star, km/s
+    orbits: dict[str, dict] = field(default_factory=dict)  # {planet: orbit}, wins over data/orbits.yaml
     reduce: ReduceConfig = field(default_factory=ReduceConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     analyse: AnalyseConfig = field(default_factory=AnalyseConfig)
@@ -316,8 +318,12 @@ class Config:
             target = {"name": target}
         if not target.get("name"):
             raise ConfigError("'target: name:' is required")
+        unknown = sorted(str(k) for k in set(target) - {"name", "planets", "systemic_velocity", "orbits"})
+        if unknown:
+            raise ConfigError(f"'target': unknown keys {unknown}")
         try:
             velocity = systemic_velocity(str(target["name"]), target.get("systemic_velocity"))
+            orbits = check_orbits(target.get("orbits"))
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
 
@@ -368,6 +374,7 @@ class Config:
             project=project,
             observations=observations,
             systemic_velocity=velocity,
+            orbits=orbits,
             reduce=section("reduce", ReduceConfig),
             extract=section("extract", ExtractConfig),
             analyse=_analyse_section(raw.pop("analyse", None), base),
