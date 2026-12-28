@@ -143,6 +143,7 @@ class cr2res_util_bpm_create(PyRecipe, CR2RES_RECIPE):
             header = science[ext].header
             data = science[ext].data
             tw_data = tracewave[ext].data
+            result = np.full(data.shape, 0, dtype=int)  # one mask for all orders of the detector
 
             orders = sorted(list(set(tw_data["Order"])))
             for order in orders:
@@ -161,7 +162,6 @@ class cr2res_util_bpm_create(PyRecipe, CR2RES_RECIPE):
                     f"Median: {np.median(median):.2}, MAD: {np.median(mad):.2}, #Rejected: {np.sum(mask)}",
                 )
 
-                result = np.full(data.shape, 0, dtype=int)
                 result[idx[0][mask], idx[1][mask]] = BPM_VALUE
 
             secondary = fits.ImageHDU(result, header=header)

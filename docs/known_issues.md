@@ -194,3 +194,11 @@ star and planet spectra are made. Redo only those last steps with `--force star_
 the pycrires worker (with one nod position: `--force star_spectrum`), then `sothis analyse --force`.
 This needs the folders `custom_extract_2d` and `fit_gaussian` of the reduction; without them a
 warning says that the errors were left as they are.
+
+## L and M: bad pixels of most orders were lost (fixed 2026-12-28)
+
+The bad pixel search per order (`cr2res_util_bpm_create --bpm_method=ORDER`) started a new
+mask for every order, so only the bad pixels of the last order of each detector
+were kept. Now those of all orders are. The mask is made early in the reduction, so
+to use it for a night reduced before, run `sothis reduce --clean`, `sothis extract --force` and
+`sothis analyse --force`.
