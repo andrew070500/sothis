@@ -179,3 +179,18 @@ scatter of a CCF hardly depends on them. They hold the photon and read noise onl
 the real scatter can still be larger (`analyse: errors: scatter`).
 Nights extracted before keep the old errors until `sothis extract --force`,
 followed by `sothis analyse --force`.
+
+## K, H, J: errors not moved with the flux (fixed 2026-12-28)
+
+pycrires `fit_gaussian` moves every order along the slit so that the star is in the
+middle, but it moves only the flux. The errors stayed where they were, so
+each slit row had the errors of another row, on one side of the star too small and
+on the other too large. The errors are now moved by the same distance (the variance is
+interpolated between rows). If a pycrires version moves them itself, SOTHIS
+sees that and leaves them alone.
+
+Nights reduced before don't need a new reduction: the errors are moved when the
+star and planet spectra are made. Redo only those last steps with `--force star_spectrum_combined` of
+the pycrires worker (with one nod position: `--force star_spectrum`), then `sothis analyse --force`.
+This needs the folders `custom_extract_2d` and `fit_gaussian` of the reduction; without them a
+warning says that the errors were left as they are.

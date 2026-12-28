@@ -146,6 +146,91 @@ def nods(o) -> list[str]:
     return list(chosen)
 
 
+def star_offsets(spec: np.ndarray) -> np.ndarray:
+    """Position of the star from the middle of the slit [rows] per detector and order, as pycrires ``fit_gaussian`` measures it.
+
+    ``spec``: flux (detector, order, rows, columns) of a custom_extract_2d file. NaN where the fit fails.
+    """
+    from scipy.optimize import curve_fit
+
+    spec = np.nan_to_num(spec.astype(float), nan=0.0)
+    n = spec.shape[2]
+    x = np.arange(n) - (n - 1) / 2
+    gauss = lambda x, amp, mean, sigma: amp * np.exp(-0.5 * (x - mean) ** 2 / sigma**2)  # noqa: E731
+    offsets = np.full(spec.shape[:2], np.nan)
+    for index in np.ndindex(offsets.shape):
+        profile = np.median(spec[index], axis=1)
+        guess = (profile.max(), x[np.argmax(spec[index].sum(axis=1))], 1.0)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                offsets[index] = curve_fit(gauss, x, profile, p0=guess)[0][1]
+        except RuntimeError:  # pycrires sets the flux of this order to NaN
+            pass
+    return offsets
+
+
+def shift_errors(err: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """``err`` moved along the slit by ``-offsets`` rows, as pycrires moves the flux: the variance is interpolated linearly.
+
+    Rows that come from outside the slit get the error of the nearest row.
+    """
+    out = err.astype(float)
+    rows = np.arange(err.shape[2])
+    for index in np.ndindex(offsets.shape):
+        if not np.isfinite(offsets[index]):
+            continue
+        position = np.clip(rows + offsets[index], 0, len(rows) - 1)
+        low = np.floor(position).astype(int)
+        high, part = np.minimum(low + 1, len(rows) - 1), (position - low)[:, np.newaxis]
+        variance = err[index].astype(float) ** 2
+        out[index] = np.sqrt(np.where(part > 0, (1 - part) * variance[low] + part * variance[high], variance[low]))
+    return out
+
+
+def error_shift(product: Path, nod: str, exposure: int) -> np.ndarray | None:
+    """Offsets by which the errors of one exposure still have to be moved, or None if they already follow the flux.
+
+    pycrires 0.5.1 ``fit_gaussian`` moves the star to the middle of the slit in the flux but leaves the
+    errors where they were. They are moved right after that step (``_fit_gaussian``). In nights reduced
+    before, the errors of fit_gaussian are still those of custom_extract_2d.
+    """
+    from astropy.io import fits
+
+    before = sorted((product / "custom_extract_2d").glob(f"cr2res_combined{nod}_*_extr2d.fits"))
+    after = sorted((product / "fit_gaussian").glob(f"*_{nod}_*.fits"))
+    if len(before) != len(after) or exposure >= len(after):
+        say(f"WARNING nod {nod}, exposure {exposure}: no matching custom_extract_2d and fit_gaussian files; "
+            "the errors are used as they are and may not follow the flux")
+        return None
+    err = fits.getdata(before[exposure], 2)
+    if not np.array_equal(err, fits.getdata(after[exposure], "ERR"), equal_nan=True):
+        return None
+    return star_offsets(fits.getdata(before[exposure], 1))
+
+
+def errors_with_flux(ctx, nod: str, exposure: int, err: np.ndarray) -> np.ndarray:
+    """``err`` (detector, order, rows, columns) of one exposure, moved along the slit with the flux if the reduction did not do it."""
+    shifts = ctx.setdefault("error_shift", {})
+    if (nod, exposure) not in shifts:
+        shifts[nod, exposure] = error_shift(ctx["product"], nod, exposure)
+    offsets = shifts[nod, exposure]
+    return err if offsets is None else shift_errors(err, offsets)
+
+
+def _fit_gaussian(p, nod: str) -> None:
+    """pycrires ``fit_gaussian``, and the errors moved along the slit with the flux."""
+    from astropy.io import fits
+
+    p.fit_gaussian(nod_ab=nod, extraction_input="custom_extract_2d")
+    product = Path(p.product_folder)
+    for i, f in enumerate(sorted((product / "fit_gaussian").glob(f"*_{nod}_*.fits"))):
+        offsets = error_shift(product, nod, i)
+        if offsets is not None:
+            with fits.open(f, mode="update", memmap=False) as hdu:
+                hdu["ERR"].data = shift_errors(hdu["ERR"].data, offsets)
+
+
 def _processes(o) -> int:
     """Number of parallel processes for the first wavelength pass."""
     return int(o["processes"]) or int(os.environ.get("SOTHIS_PROCESSES", 0)) or max(1, (os.cpu_count() or 2) // 2)
@@ -205,7 +290,7 @@ def _nod_steps(o, ctx, nod: str):
     return [
         ("custom_extract_2d", lambda p: (common_trace_orders(Path("product") / "obs_nodding"),
                                          p.custom_extract_2d(nod_ab=nod, max_separation=float(o["max_separation"])))),
-        ("fit_gaussian", lambda p: p.fit_gaussian(nod_ab=nod, extraction_input="custom_extract_2d")),
+        ("fit_gaussian", lambda p: _fit_gaussian(p, nod)),
         ("correct_wavelengths_2d", lambda p: _wavecal(p, o, nod)),
         ("star_spectrum", lambda p: write_star(ctx, [nod])),
         ("remove_starlight", lambda p: p.remove_starlight(
@@ -378,7 +463,7 @@ def stellar_model(ctx, nod: str) -> dict:
             c = int(np.round((total_rows - 1) / 2))
             central = list(range(c - half, c + half + 1))
             all_spec.append(hdu["SPEC"].data[:, :, central, :])  # det, order, rows, columns
-            all_err.append(hdu["ERR"].data[:, :, central, :])
+            all_err.append(errors_with_flux(ctx, nod, i, hdu["ERR"].data)[:, :, central, :])
             if i == 0:
                 ref_wave = hdu["WAVE"].data[:, :, central, :]  # the same in every file
     all_spec, all_err = np.array(all_spec), np.array(all_err)
@@ -515,13 +600,16 @@ def systematics_removed(ctx, path: Path) -> tuple[np.ndarray, np.ndarray]:
     pycrires remove_systematics(normalize=True) divides every row of every order by its scatter and does not
     multiply it back, so the spectra it writes have no common flux scale: planet/star came out too small and
     differed from night to night. The scatter is computed again here from the remove_starlight file, the same way pycrires does it, and multiplied back (option ``restore_row_scale``).
+    The errors are moved along the slit with the flux if the reduction did not do it (``error_shift``).
     """
     from astropy.io import fits
 
     with fits.open(path, memmap=False) as hdu:
         spec, err = hdu["SPEC"].data.astype(float), hdu["ERR"].data.astype(float)
-    if not ctx["o"].get("restore_row_scale", True):
-        return spec, err
+    nod, exposure = re.search(r"_nod_([AB])_(\d+)", Path(path).name).groups()
+    restore = ctx["o"].get("restore_row_scale", True)
+    if not restore and errors_with_flux(ctx, nod, int(exposure), err) is err:
+        return spec, err  # nothing to do
     from pycrires import util
 
     before = fits.getdata(ctx["product"] / "remove_starlight" / Path(path).name, "SPEC").astype(float)
@@ -529,12 +617,13 @@ def systematics_removed(ctx, path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise SystemExit(f"{path}: remove_starlight and remove_systematics files do not belong together")
     with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
         warnings.simplefilter("ignore", RuntimeWarning)  # empty rows
+        scale = np.empty(spec.shape[:3] + (1,))
         for d in range(spec.shape[0]):
             for order in range(spec.shape[1]):
                 scatter = np.nanstd(util.flag_outliers(before[d, order], sigma=3.0), axis=1)[:, np.newaxis]
-                spec[d, order] *= scatter
-                err[d, order] *= scatter
-    return spec, err
+                scale[d, order] = scatter
+        err = errors_with_flux(ctx, nod, int(exposure), err * scale)  # in the units of the star
+    return (spec * scale, err) if restore else (spec, err / scale)
 
 
 def planet_spectra(ctx, nod: str) -> dict[tuple[int, str], tuple]:
