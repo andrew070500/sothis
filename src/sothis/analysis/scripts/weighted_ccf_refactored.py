@@ -32,6 +32,9 @@ peak_kms = 70 # parker et al. 70km/s
 PLANET_SIDE = "planet side"
 OTHER_SIDE = "other side of the star"
 
+NIGHT_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
+FAKE_PLANET = 0.28  # strength of the fake planet for the sensitivity weights, in units of the model
+
 
 ######################
 ##### Functions ######
@@ -321,6 +324,63 @@ def combine_nights(w_dict, night_weights, velocities, wings):
     return total
 
 
+def sensitivity_weights(spectra, errors, chunk_ccfs, chunk_contrast_models, velocities, wings, err_weight, nights):
+    """Weight of every night: how much a fake planet raises its CCF, divided by its noise squared.
+
+    ``spectra``, ``errors`` and ``chunk_ccfs`` (from :func:`compute_ccfs`) belong to the other side of
+    the star, so the weights can't follow the noise, or the signal, at the planet.
+    The weights add up to the number of nights; a night without usable data gets 0.
+    """
+    labels = [key[:-len(".weight")] for key in chunk_ccfs if key.endswith(".weight")]
+    labels = [label for label in labels if "_".join(label.split("_")[:2]) in nights and label in chunk_contrast_models]
+    with_planet = spectra.copy()
+    for label in labels:
+        template = chunk_contrast_models[label]
+        with_planet[f"{label}.flux"] = spectra[f"{label}.flux"] + FAKE_PLANET * np.interp(
+            spectra[f"{label}.wavelength"], template["wavelength"], template["contrast.no_baseline"])
+    fake = compute_ccfs(with_planet, errors, labels, chunk_contrast_models, velocities, err_weight, what="with a fake planet, for the weights")
+    centre = np.abs(velocities) <= max(2, np.abs(velocities).min())
+    weights = {}
+    for night in nights:
+        plain = combine_nights(chunk_ccfs, {night: 1.0}, velocities, wings)
+        response = (combine_nights(fake, {night: 1.0}, velocities, wings) - plain)[centre].mean()
+        scatter = plain[wings].std()
+        weights[night] = float(max(response, 0) / scatter**2) if scatter > 0 and np.isfinite(response) else 0.0
+    total = sum(weights.values())
+    if not total > 0:
+        raise RuntimeError("night_weights: sensitivity: no observation responds to the fake planet")
+    return {night: weight * len(weights) / total for night, weight in weights.items()}
+
+
+def likelihood_curves(tables, chunk_contrast_models, velocities, wings, nights):
+    """CCFs in which every pixel counts by its own noise and all nights are added (see ``likelihood_map.py``).
+
+    ``tables``: ``{side: (spectra, errors, chunk_ccfs)}`` for the sides "planet" and "anti". Chunks without
+    weight in ``chunk_ccfs`` are left out here too. Returns the curve of each side, "auto" (the
+    model with itself, with the planet side's pixels and errors) and each night's share of the information.
+    """
+    from sothis.analysis.likelihood_map import table_sums
+
+    curves, share = {}, {}
+    for side, (spectra, errors, chunk_ccfs) in tables.items():
+        models = {}
+        for key, weight in chunk_ccfs.items():
+            label = key[:-len(".weight")]
+            if key.endswith(".weight") and weight > 0 and "_".join(label.split("_")[:2]) in nights and label in chunk_contrast_models:
+                template = chunk_contrast_models[label]
+                models[label] = template["wavelength"].to_numpy(float), template["contrast.no_baseline"].to_numpy(float)
+        sums = table_sums(spectra, errors, models, velocities)
+        total = sum(sums.values(), np.zeros((3, len(velocities))))
+        if not (total[1] > 0).all():
+            raise RuntimeError(f"night_weights: likelihood: no usable spectrum ({PLANET_SIDE if side == 'planet' else OTHER_SIDE})")
+        curves[side] = total[0] / np.sqrt(total[1])
+        if side == "planet":
+            curves["auto"] = total[2] / np.sqrt(total[1])
+            share = {night: sum(s[1].mean() for label, s in sums.items() if label.startswith(night + "_")) / total[1].mean()
+                     for night in nights}
+    return {side: curve - np.median(curve[wings]) for side, curve in curves.items()}, share
+
+
 # planet -> molecules whose noise is the other side of the star only (``noise="auto"``): their
 # signal is so strong that what is left in the cleaned wings can still be signal, not noise
 OTHER_SIDE_ONLY = {"bet pic b": {"H2O", "CO"}}
@@ -378,9 +438,10 @@ def run_weighted_ccf(
     Parameters are deliberately explicit so this function can be imported and
     called from a row-parallel wrapper without relying on CLI globals.
 
-    ``night_weights`` is ``"equal"`` (every observation counts the same) or ``"snr"`` (own S/N
-    squared for H2O and CO, the S/N of the H2O reference for other species; this raises noise
-    peaks too). ``noise`` is ``"largest"`` (see :func:`largest_noise`), ``"auto"`` (the same,
+    ``night_weights`` is ``"equal"`` (every observation counts the same), ``"sensitivity"``
+    (see :func:`sensitivity_weights`), ``"likelihood"`` (see :func:`likelihood_curves`) or
+    ``"snr"`` (own S/N squared for H2O and CO, the S/N of the H2O reference for other species;
+    this raises noise peaks too). ``noise`` is ``"largest"`` (see :func:`largest_noise`), ``"auto"`` (the same,
     but only the other side of the star for the molecules in ``OTHER_SIDE_ONLY``) or ``"anti"``
     (other side of the star; for species other than H2O and CO the CCF minus its scaled
     autocorrelation). The command line and SOTHIS use equal and auto by default.
@@ -455,13 +516,29 @@ def run_weighted_ccf(
     chunk_ccfs = {"planet": dict(w_dict)}
     noise_from = noise_choice(noise, planet, species)  # "noise" is reused below
     use_largest_noise = noise_from != "anti"
-    if use_largest_noise:
+    own_weights = night_weights in ("sensitivity", "likelihood")
+    if use_largest_noise and night_weights != "likelihood":
         chunk_ccfs["auto"] = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True, what="model with itself, for its side peaks")
+    if use_largest_noise or own_weights:
         if anti_w_dict is not None:
             chunk_ccfs["anti"] = dict(anti_w_dict)
         elif anti_snr and anti_spectra is not None:
             other_labels = [col.replace('.flux', '') for col in anti_spectra.columns if col.endswith('.flux')]
-            chunk_ccfs["anti"] = compute_ccfs(anti_spectra, compute_errors(anti_spectra, other_labels, what=OTHER_SIDE), other_labels, chunk_contrast_models, velocities, err_weight, what=OTHER_SIDE)
+            anti_errors = compute_errors(anti_spectra, other_labels, what=OTHER_SIDE)
+            chunk_ccfs["anti"] = compute_ccfs(anti_spectra, anti_errors, other_labels, chunk_contrast_models, velocities, err_weight, what=OTHER_SIDE)
+    if own_weights:
+        wings = ~np.asarray(peak_out)
+        nights = sorted({"_".join(label.split("_")[:2]) for label in chunk_labels})
+        sides = {"planet": (spectra, errors, chunk_ccfs["planet"])}
+        if "anti" in chunk_ccfs:
+            sides["anti"] = (anti_spectra, anti_errors, chunk_ccfs["anti"])
+        if night_weights == "likelihood":
+            curves, share = likelihood_curves(sides, chunk_contrast_models, velocities, wings, nights)
+        elif len(nights) > 1:
+            own_weight = sensitivity_weights(*sides.get("anti", sides["planet"]), chunk_contrast_models, velocities, wings, err_weight, nights)
+            share = {night: weight / len(nights) for night, weight in own_weight.items()}
+        else:
+            share = {nights[0]: 1.0}
     # autocorrelation
     if anti_w_dict is None and exotic_mol:
         anti_w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True, what="model with itself, for the 'anti' noise")
@@ -590,7 +667,9 @@ def run_weighted_ccf(
                 for key, value in sorted(zip(snr_keys, snr)):
                     print(f"  {key[:-len('.snr')]}: {float(value):#.4g}")
             # weight of each observation in the final CCF
-            if night_weights == "equal":
+            if night_weights == "sensitivity":
+                final_weights = np.array([own_weight[key[:-len('.snr')]] for key in snr_keys])
+            elif night_weights in ("equal", "likelihood"):  # likelihood: this CCF is replaced below
                 final_weights = np.array([1.0 if np.isfinite(c).all() and np.any(c != 0) else 0.0 for c in total_ccf])
             else:
                 final_weights = np.asarray(snr, dtype=float)**2    # instead of snr/snr.sum()
@@ -610,7 +689,7 @@ def run_weighted_ccf(
                     for k in anti_w_dict
                     if 'snr' in k
                 ])
-                for w, ccf_chunk in zip(final_weights if night_weights == "equal" else snr**2, anti_total_ccf):
+                for w, ccf_chunk in zip(snr**2 if night_weights == "snr" else final_weights, anti_total_ccf):
                     if(np.isnan(ccf_chunk[0])): continue
                     anti_ccf += w * ccf_chunk
 
@@ -699,13 +778,26 @@ def run_weighted_ccf(
         anti_ccf_snr_str = f"{anti_ccf_snr:.2f}"
 
 
-    if use_largest_noise:
+    if own_weights:
+        print(f"share of each observation in the final CCF (night_weights: {night_weights}):")
+        for night in sorted(share):
+            print(f"  {night}: {share[night]:.1%}")
+
+    if use_largest_noise or night_weights == "likelihood":
         wings = ~np.asarray(peak_out)
-        parts = {k: combine_nights(d, weight_of_night, velocities, wings) for k, d in chunk_ccfs.items()}
+        if night_weights == "likelihood":
+            parts = curves
+        else:
+            parts = {k: combine_nights(d, weight_of_night, velocities, wings) for k, d in chunk_ccfs.items()}
         ccf = parts["planet"]
         noise_sigma, scale = largest_noise(ccf, parts.get("anti"), parts["auto"], velocities, wings)
         if noise_from == "other side" and "anti" in parts:
             noise_sigma = float(parts["anti"][wings].std())
+        elif noise_from == "anti":  # likelihood only: the other weights did this above
+            if exotic_mol:
+                noise_sigma = largest_noise(ccf, None, parts["auto"], velocities, wings)[0]
+            else:
+                noise_sigma = float(parts.get("anti", ccf)[wings].std())
         inside = ccf[peak_in]
         ccf_peak = inside.max() if inside.max() > np.abs(inside.min()) else inside.min()
         ccf_snr = ccf_peak / noise_sigma
@@ -783,7 +875,7 @@ def main():
         )
         # weight of the observations and noise
         FancyArg(
-            "night_weights", type=str, default="equal", help="Weight of each observation: 'equal', or 'snr' (own S/N squared, or the S/N of the H2O reference for species other than H2O and CO)."
+            "night_weights", type=str, default="equal", help="Weight of each observation: 'equal', 'sensitivity' (how much a fake planet raises its CCF / noise squared, both from the other side of the star), 'likelihood' (every pixel counts by its own noise), or 'snr' (own S/N squared, or the S/N of the H2O reference for species other than H2O and CO)."
         )
         FancyArg(
             "noise", type=str, default="auto", help="'auto': 'largest', but only the other side of the star for H2O and CO in beta Pic b. 'largest': the larger of the other side of the star and the wings of the CCF without the molecule's own side peaks. 'anti': the previous definition."
@@ -798,9 +890,9 @@ def main():
         )
 
     # get args and check validity
-    file_or_folder, MODEL, PLANET, RV_MIN, VEL_LINSPACE, WEIGHT, ANTI_SNR, NIGHT_WEIGHTS, NOISE, SUBTRACT, SHOW = FancyArg.get()
+    file_or_folder, MODEL, PLANET, RV_MIN, VEL_LINSPACE, WEIGHT, ANTI_SNR, night_weights, NOISE, SUBTRACT, SHOW = FancyArg.get()
 
-    assert NIGHT_WEIGHTS in ('equal', 'snr'), f"night_weights must be equal or snr, not {cstr(NIGHT_WEIGHTS):r}"
+    assert night_weights in NIGHT_WEIGHTS, f"night_weights must be one of {', '.join(NIGHT_WEIGHTS)}, not {cstr(night_weights):r}"
     assert NOISE in ('auto', 'largest', 'anti'), f"noise must be auto, largest or anti, not {cstr(NOISE):r}"
 
     assert os.path.exists(file_or_folder), f"Path {cstr(file_or_folder):r} not found!"
@@ -885,7 +977,7 @@ def main():
         subtract=SUBTRACT,
         anti_spectra=anti_spectra,
         reference_weights=SNR_sub if (EXOTIC_MOL or len(SUBTRACT) > 0) else None,
-        night_weights=NIGHT_WEIGHTS,
+        night_weights=night_weights,
         noise=NOISE,
     )
 

@@ -514,6 +514,11 @@ class Analysis:
         """``minus-H2O``: folder and result label of spectra with ``templates`` subtracted."""
         return "minus-" + "+".join(model_tag(t).rsplit("_", 1)[0] for t in templates)
 
+    def _weights_label(self) -> str:
+        """``_likelihood-weights``: part of the result names, so that weightings don't overwrite each other (equal: empty)."""
+        weights = self.a.ccf_options.get("night_weights", "equal")
+        return "" if weights == "equal" else f"_{weights}-weights"
+
     def _planet_ccfs(self, name: str, planet: str, build: bool) -> list[tuple[str, Path, Path]]:
         """Every CCF to make for a planet spectrum: ``(kind, model, .ccf file)``.
 
@@ -523,7 +528,7 @@ class Analysis:
         With a subtraction, only its templates and the H2O models (night weights)
         are also run on the plain spectrum.
         """
-        stem = Path(name).stem
+        stem = Path(name).stem + self._weights_label()
         models = self._models(planet, False, build=build)
         templates = self._templates(planet, build)
         if not templates:
@@ -783,7 +788,10 @@ class Analysis:
             parts = ccf.stem.rsplit("_", 2)  # <spectrum>_<species>_<vmr>
             title = parts[-2] if len(parts) == 3 else ccf.stem
             minus = re.search(r"_minus-([^_]+)$", parts[0])
-            plot_ccf(ccf, png, title=f"{title} ({minus.group(1)} subtracted)" if minus else title, show=self.a.show)
+            weights = re.search(r"_([a-z]+)-weights(_minus-[^_]+)?$", parts[0])
+            title += f" ({minus.group(1)} subtracted)" if minus else ""
+            title += f", {weights.group(1)} weights" if weights else ""
+            plot_ccf(ccf, png, title=title, show=self.a.show)
 
 
 class _Tee:

@@ -180,6 +180,26 @@ about the star as its anti spectrum.
 to build with `create_model_prt.py` (petitRADTRANS, needs its opacity data).
 Built models are cached in `models/` and reused.
 
+<a id="night-weights"></a>**Night weights.** `ccf_options: night_weights` sets how much each observation
+counts in the CCF of a planet spectrum. `sensitivity` and `likelihood` print each
+observation's share: check that no single night takes almost all of it.
+
+- `equal` (default): all the same. The safest choice when the errors or the flux
+  scale of some nights can't be trusted.
+- `sensitivity`: nights in which a planet would show up better count more. With
+  `anti_SNR: false` there is no other side, and the weights come from the planet
+  spectrum itself.
+- `likelihood`: works pixel by pixel instead of night by night. A night with a wrong
+  flux scale or far too small errors can dominate. The `ccf` column is then the
+  strength of the signal divided by its error, not a correlation coefficient.
+- `snr`: raises noise peaks too.
+
+Results of the last three get their own names, for example
+`<spectrum>_likelihood-weights_H2O_<vmr>.ccf`. All of them work with every `noise`
+setting and with `subtract`. The factors of `subtract` do not depend on the
+weights: they make the ordinary CCF of each night zero, so with `likelihood` a
+little of the subtracted molecule can remain in its check CCF.
+
 **Subtracting a molecule.** Water hides weaker molecules such as CH4 and NH3.
 With `subtract: [H2O]`, SOTHIS scales the water template with one factor per
 night and subtracts it. The factor is solved so that the water CCF of that night

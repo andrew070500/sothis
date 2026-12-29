@@ -97,7 +97,7 @@ MODEL_OPTIONS = ("wl_range", "T_int", "radius", "log_g", "k_IR", "rot", "epsilon
 CCF_OPTIONS = ("min_rv", "vel_linspace", "err_weight", "anti_SNR", "night_weights", "noise",
                "workers", "pixel_scale_arcsec", "center_row", "map_weights")  # last four: all_rows only
 ERRORS = ("extracted", "scatter")
-NIGHT_WEIGHTS = ("equal", "snr")
+NIGHT_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
 NOISE = ("auto", "largest", "anti")
 MAP_WEIGHTS = ("equal", "sensitivity", "likelihood", "snr")
 SPECTRA_MODES = ("auto", "planets", "all_rows", "both")
