@@ -105,3 +105,31 @@ def test_wrong_option(option, tmp_path):
 def _write(folder, text):
     (folder / "c.yaml").write_text(text)
     return folder / "c.yaml"
+
+
+def printed(capsys, monkeypatch, species, **kw):
+    """What run_weighted_ccf prints, without the progress counters."""
+    model = template(4)
+    planet, other = tables(model, (0.3,) * 3, 70), tables(model, (0,) * 3, 80)
+    monkeypatch.setattr(W, "cross_correlate", lambda chunk, model, v, **_: np.exp(-((v / 20) ** 2)) + 0.01 * np.sin(v))
+    reference = pd.DataFrame({"value": 1.0}, index=[f"{n}.{k}" for n in NIGHTS for k in ("snr", "correction_factor")])
+    W.run_weighted_ccf(planet, model, planet="x", species=[species], vmr="1", model_path="m",
+                       exotic_mol=species == "CH4", rv_min=0, velocities=V, anti_spectra=other,
+                       reference_weights=reference, night_weights="equal", **kw)
+    lines = [line.split("\r")[-1] for line in capsys.readouterr().out.split("\n")]
+    return [line.split("Computing the ")[1] for line in lines if "Computing the " in line], lines
+
+
+def test_every_pass_says_what_it_works_on(capsys, monkeypatch):
+    passes, _ = printed(capsys, monkeypatch, "H2O", noise="largest")
+    assert passes == ["errors (planet side)...", "CCFs (planet side)...", "errors (other side of the star)...",
+                      "CCFs (other side of the star)...", "CCFs (model with itself, for its side peaks)...", "weights..."]
+    for noise in ("largest", "anti"):
+        passes, _ = printed(capsys, monkeypatch, "CH4", noise=noise)
+        assert len(passes) == len(set(passes)) and all("(" in p for p in passes[:-1])
+
+
+@pytest.mark.parametrize("species, anti", [("H2O", True), ("H2O", False), ("CH4", True)])
+def test_each_night_is_listed_once(capsys, monkeypatch, species, anti):
+    _, lines = printed(capsys, monkeypatch, species, noise="anti", anti_snr=anti)
+    assert [sum(night in line for line in lines) for night in NIGHTS] == [1, 1, 1]

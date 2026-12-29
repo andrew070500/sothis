@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
@@ -30,6 +34,48 @@ def setup_logging(logfile: Path | None, verbose: bool = False) -> None:
         handlers=handlers,
         force=True,
     )
+
+
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _echo_output(stream, fh, tail: deque[str], every: float = 60.0) -> None:
+    """Show the output of a command, write it to its log ``fh`` and keep the last lines in ``tail``.
+
+    A line ending in a carriage return is a progress counter. On a terminal each one replaces the
+    one before; in the log, and when the output goes to a file, only one per ``every`` seconds is written.
+    """
+    terminal = sys.stdout.isatty()
+    counter_shown = False  # the cursor is on a line with a counter
+    last_kept = time.monotonic()
+    for line in stream:
+        if line.endswith("\r"):
+            text = line.rstrip()
+            if not text:
+                continue
+            if terminal:
+                width = shutil.get_terminal_size().columns - 1
+                plain = _COLOUR.sub("", text)
+                # a counter wider than the terminal would wrap and fill the screen
+                sys.stdout.write("\r" + (text if len(plain) <= width else plain[:width]) + "\x1b[K")
+                sys.stdout.flush()
+                counter_shown = True
+            if time.monotonic() - last_kept >= every:
+                last_kept = time.monotonic()
+                fh.write(text + "\n")
+                if not terminal:
+                    sys.stdout.write(text + "\n")
+            continue
+        if line.endswith("\r\n"):
+            line = line[:-2] + "\n"
+        if counter_shown:
+            sys.stdout.write("\r\x1b[K")
+            counter_shown = False
+        sys.stdout.write(line)
+        fh.write(line)
+        tail.append(line.rstrip())
+    if counter_shown:  # stopped in the middle of a counter: leave it readable
+        sys.stdout.write("\n")
 
 
 def run(
@@ -58,14 +104,10 @@ def run(
             env=full_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
         )
         assert proc.stdout is not None
-        for line in proc.stdout:
-            sys.stdout.write(line)
-            fh.write(line)
-            tail.append(line.rstrip())
+        # newline="": keep the carriage returns of progress counters
+        _echo_output(io.TextIOWrapper(proc.stdout, newline=""), fh, tail)
         status = proc.wait()
     if status != 0:
         raise StepFailed(
