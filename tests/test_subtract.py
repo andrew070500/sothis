@@ -91,6 +91,18 @@ def test_factor_is_recovered_and_input_untouched():
     assert list(curves) == [("2024-10-23_H1567", "H2O_1e-4")]
 
 
+def test_solved_when_one_chunk_pulls_the_first_guess_below_zero():
+    """One chunk with large values of the wrong sign: the CCF is still positive at 0 km/s and has a zero."""
+    h2o = template(1)
+    data = night_table([(2.0, h2o)], 3)
+    wave = data["2024-10-23_H1567_0.wavelength"]
+    data["2024-10-23_H1567_0.flux"] -= 20 * np.interp(wave, h2o["wavelength"], h2o["flux.no_baseline"])
+    _, table, _ = S.subtract_templates(data, night_table([], 7), {"H2O": h2o}, "bet Pic b", velocities=V)
+    row = table.iloc[0]
+    assert row["status"] == "solved" and row["factor"] > 0
+    assert abs(row["snr_after_at_0"]) < 0.01
+
+
 def test_two_templates_together():
     h2o, co = template(1), template(2)
     data, anti = night_table([(2.0, h2o), (1.0, co)], 3), night_table([], 4)

@@ -122,7 +122,8 @@ class NightCCF:
             t = ((c.sub[j] - c.sub[j].mean()) * c.weight)[c.keep]
             num += c.info * c.shifted[zero] @ self._pixels(c, others)
             den += c.info * c.shifted[zero] @ (t - t.mean())
-        high = 2 * num / den if den else np.nan
+        # its sign can be wrong when a few chunks with large values disagree with the others: only its size is used
+        high = abs(2 * num / den) if den else np.nan
         if not high > 0 or not at_zero(0.0) > 0:
             return np.nan
         for _ in range(10):
