@@ -155,7 +155,7 @@ retrieve:
   flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
   flux_error: 0.1            # 0.1 = 10%: how far the flux of a night may be off; only used if priors has a radius
   free_flux: []              # nights or band letters whose flux scale the radius does not set, e.g. [H]
-  noise_factor: 1            # how many times larger the real scatter is than random noise (measure it on the star's other side)
+  noise_factor: 1            # how many times larger the real scatter is than random noise (measure it on the star's other side); per band or night: {all: 4, H: 10}
   photometry: []             # measured brightness of the planet in broad bands; needs a star_file and a radius in priors
   # photometry:
   #   - wavelengths: [2005, 2355]  # nm, example: Ks

@@ -12,7 +12,7 @@ they cost no parameters. If the radius R (Jupiter radii) is a parameter, ``a`` i
 free: lnL loses ((a - R^2) / (error R^2))^2 / 2, with the relative error of the flux calibration,
 for all nights but those of ``free_flux``. ``noise_factor`` F divides lnL of the spectra by F^2: noise
 that is shared between pixels and leftovers of the reduction make the formal lnL too large. Noise that is correlated between pixels is not accounted for: the
-uncertainties of the result are too small by some amount.
+uncertainties of the result are too small by some amount. F can differ between bands or nights.
 """
 
 from __future__ import annotations
@@ -23,12 +23,22 @@ from .data import Piece, is_listed
 from .forward import C_KMS, Grid
 
 
+def noise_factor_of(night: str, factor: float | dict[str, float]) -> float:
+    """The noise factor of ``night``: one number, or {all: , band letter or night name: }; a night name comes first."""
+    if not isinstance(factor, dict):
+        return factor
+    if night in factor:
+        return factor[night]
+    return next((f for name, f in factor.items() if is_listed(night, [name])), factor["all"])
+
+
 class Likelihood:
     """Compares a model spectrum on ``grid`` with all pieces of ``data``."""
 
     def __init__(self, data: list[Piece], grid: Grid, flux_scale: str = "night", flux_error: float = 0.1,
-                 free_flux: list[str] | None = None, noise_factor: float = 1.0):
-        self.data, self.grid, self.flux_error, self.weight = data, grid, flux_error, 1 / noise_factor ** 2
+                 free_flux: list[str] | None = None, noise_factor: float | dict[str, float] = 1.0):
+        self.data, self.grid, self.flux_error = data, grid, flux_error
+        self.weight = np.array([1 / noise_factor_of(p.night, noise_factor) ** 2 for p in data])  # of lnL, per piece
         self.nights = sorted({p.night for p in data})
         self.group = np.array([self.nights.index(p.night) if flux_scale == "night" else 0 for p in data])
         self.n_scales = int(self.group.max()) + 1
@@ -45,7 +55,7 @@ class Likelihood:
         self.n = np.array([p.good.sum() for p in data])
         self.ff = np.array([((p.flux / p.error)[p.good] ** 2).sum() for p in data])
         self.over_e2 = [np.where(p.good, 1 / p.error ** 2, 0) for p in data]
-        self.lnl0 = float((-0.5 * self.n * np.log(self.ff / self.n)).sum())  # no planet at all
+        self.lnl0 = float((-0.5 * self.weight * self.n * np.log(self.ff / self.n)).sum())  # no planet at all
 
     def filtered(self, spectrum: np.ndarray, velocity: float) -> list[np.ndarray]:
         """The model at the pixels of every piece, moved by ``velocity`` [km/s] and filtered as the data."""
@@ -59,14 +69,13 @@ class Likelihood:
         """Best flux scales, error scales and lnL (relative to no planet) for one model."""
         expected = 0.0 if radius is None else radius ** 2
         tie = 0.0 * self.tied if radius is None else self.tied / (self.flux_error * expected) ** 2
-        tie = tie / self.weight  # relative to the formal lnL, which is multiplied by the weight at the end
         models = self.filtered(spectrum, velocity)
         fm = np.array([(p.flux * m * w).sum() for p, m, w in zip(self.data, models, self.over_e2)])
         mm = np.array([(m * m * w).sum() for m, w in zip(models, self.over_e2)])
         s2 = self.ff / self.n
         for _ in range(50):
-            top = np.bincount(self.group, fm / s2, self.n_scales) + tie * expected
-            bottom = np.bincount(self.group, mm / s2, self.n_scales) + tie
+            top = np.bincount(self.group, self.weight * fm / s2, self.n_scales) + tie * expected
+            bottom = np.bincount(self.group, self.weight * mm / s2, self.n_scales) + tie
             scale = np.where((bottom > 0) & (top > 0), top / np.where(bottom > 0, bottom, 1), 0)  # never negative
             a = scale[self.group]
             new = np.maximum(self.ff - 2 * a * fm + a * a * mm, 1e-300) / self.n
@@ -74,11 +83,11 @@ class Likelihood:
             s2 = new
             if done:
                 break
-        bottom = np.bincount(self.group, mm / s2, self.n_scales) + tie
+        bottom = np.bincount(self.group, self.weight * mm / s2, self.n_scales) + tie
         penalty = 0.5 * float((tie * (scale - expected) ** 2).sum())
         with np.errstate(divide="ignore"):
-            return {"lnl": self.weight * (float((-0.5 * self.n * np.log(s2)).sum()) - self.lnl0 - penalty), "scale": scale,
-                    "scale_error": 1 / np.sqrt(bottom * self.weight), "error_scale": np.sqrt(s2),
+            return {"lnl": float((-0.5 * self.weight * self.n * np.log(s2)).sum()) - self.lnl0 - penalty, "scale": scale,
+                    "scale_error": 1 / np.sqrt(bottom), "error_scale": np.sqrt(s2),
                     "piece_lnl": self.weight * 0.5 * self.n * np.log(self.ff / self.n / s2)}
 
     def __call__(self, spectrum: np.ndarray, velocity: float, radius: float | None = None) -> float:
