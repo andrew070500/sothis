@@ -137,7 +137,8 @@ all nights. Preprocess now leaves out both kinds, for the CCFs and all maps
 before need `--force`.
 
 Still open: the likelihood assumes the model has the same strength in every
-night. If it differs between nights or bands, the map is less sensitive.
+night. If it differs between nights or bands, the map is less sensitive. The same holds
+for the planet spectra with `night_weights: likelihood`.
 
 ## K band: flux scale lost in pycrires (2026-12-23)
 

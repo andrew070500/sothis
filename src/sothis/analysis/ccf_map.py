@@ -37,7 +37,7 @@ from ._paths import ANALYSIS, SCRIPTS  # noqa: E402
 for _p in (SCRIPTS, ANALYSIS):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
-from weighted_ccf_refactored import compute_errors, peak_kms, run_weighted_ccf  # noqa: E402
+from weighted_ccf_refactored import FAKE_PLANET, compute_errors, peak_kms, run_weighted_ccf  # noqa: E402
 
 from sothis.config import MAP_WEIGHTS  # noqa: E402
 
@@ -234,9 +234,6 @@ def get_or_create_row_csvs(
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"Split {label} into {len(row_paths)} row CSVs in {destination}.")
     return row_paths, list(row_paths.values()), manifest_path, False
-
-
-FAKE_PLANET = 0.28  # strength of the fake planet, in units of the model (about that of beta Pic b)
 
 
 def _initialise_worker(

@@ -1,4 +1,6 @@
-"""Likelihood detection map: every pixel counts according to its own noise (``map_weights: likelihood``).
+"""Likelihood weights: every pixel counts according to its own noise.
+
+For the detection map (``map_weights: likelihood``) and the planet spectra (``night_weights: likelihood``).
 
 For one slit row and one velocity the model m (shifted by that velocity) is fitted
 to the spectrum f with a free strength. With slow variations taken out of both,
@@ -40,7 +42,10 @@ def trusted_pixels(errors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
 
 
 def piece_sums(wave, flux, error, model_wave, model, velocities) -> np.ndarray:
-    """(2, n_velocities): num and norm of one piece of spectrum; the errors are scaled to its real scatter."""
+    """(3, n_velocities): num and norm of one piece of spectrum, and num for the unshifted model instead of the flux.
+
+    The errors are scaled to the piece's real scatter.
+    """
     from scipy.ndimage import uniform_filter1d
 
     weight = 1 / error ** 2
@@ -52,7 +57,7 @@ def piece_sums(wave, flux, error, model_wave, model, velocities) -> np.ndarray:
         return x - uniform_filter1d(x * weight, SMOOTH_PIXELS) / smooth_weight
 
     near = (model_wave > wave[0] * (1 - MODEL_MARGIN)) & (model_wave < wave[-1] * (1 + MODEL_MARGIN))
-    out = np.zeros((2, len(velocities)))
+    out = np.zeros((3, len(velocities)))
     if near.sum() < 2:
         return out
     log_model, model = np.log(model_wave[near]), model[near]
@@ -63,10 +68,31 @@ def piece_sums(wave, flux, error, model_wave, model, velocities) -> np.ndarray:
         return out
     good = np.abs(ratio) < CLIP_SIGMA * scatter
     log_wave = np.log(wave)
+    at_rest = fast(np.interp(log_wave, log_model, model))
     for i, v in enumerate(velocities):
         shifted = fast(np.interp(log_wave - v / C_KMS, log_model, model))
-        out[:, i] = (flux * shifted * weight)[good].sum(), (shifted ** 2 * weight)[good].sum()
+        out[:2, i] = (flux * shifted * weight)[good].sum(), (shifted ** 2 * weight)[good].sum()
+        out[2, i] = (at_rest * shifted * weight)[good].sum()
     return out * scale / scatter ** 2
+
+
+def table_sums(spectra: pd.DataFrame, errors: dict[str, dict[str, pd.Series]], models: dict[str, tuple[np.ndarray, np.ndarray]],
+               velocities: np.ndarray) -> dict[str, np.ndarray]:
+    """The sums of :func:`piece_sums` for every label of ``models`` ({label: (wavelength, contrast)}), added over its pieces."""
+    pixel_errors = {label: np.asarray(errors[label]["error"], float) for label in models}
+    trusted = trusted_pixels(pixel_errors)
+    out = {}
+    for label, error in pixel_errors.items():
+        out[label] = np.zeros((3, len(velocities)))
+        wave, flux = (spectra[f"{label}.{k}"].to_numpy(float) for k in ("wavelength", "flux"))
+        smallest = 0 if "_K" in label else MIN_ERROR  # K-band errors are much smaller, above all close to the star
+        good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest)
+        order = np.argsort(wave[good])
+        wave, flux, error = (x[good][order] for x in (wave, flux, error))
+        for a, b in pieces(wave):
+            if b - a >= MIN_PIXELS:
+                out[label] += piece_sums(wave[a:b], flux[a:b], error[a:b], *models[label], velocities)
+    return out
 
 
 def row_sums(spectra: pd.DataFrame, errors: dict[str, dict[str, pd.Series]], model: pd.DataFrame,
@@ -77,19 +103,8 @@ def row_sums(spectra: pd.DataFrame, errors: dict[str, dict[str, pd.Series]], mod
     ``compute_errors``; ``model`` is the model table (contrast if it has a stellar flux).
     """
     contrast = model["flux"] / model["stellar_flux"] if "stellar_flux" in model else model["flux.no_baseline"]
-    model_wave, contrast = model["wavelength"].to_numpy(float), contrast.to_numpy(float)
-    total = np.zeros((2, len(velocities)))
-    pixel_errors = {label: np.asarray(err["error"], float) for label, err in errors.items()}
-    trusted = trusted_pixels(pixel_errors)
-    for label, error in pixel_errors.items():
-        wave, flux = (spectra[f"{label}.{k}"].to_numpy(float) for k in ("wavelength", "flux"))
-        smallest = 0 if "_K" in label else MIN_ERROR  # K-band errors are much smaller, above all close to the star
-        good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest)
-        order = np.argsort(wave[good])
-        wave, flux, error = (x[good][order] for x in (wave, flux, error))
-        for a, b in pieces(wave):
-            if b - a >= MIN_PIXELS:
-                total += piece_sums(wave[a:b], flux[a:b], error[a:b], model_wave, contrast, velocities)
+    one = model["wavelength"].to_numpy(float), contrast.to_numpy(float)
+    total = sum(table_sums(spectra, errors, dict.fromkeys(errors, one), velocities).values(), np.zeros((3, len(velocities))))[:2]
     if not (total[1] > 0).all():
         raise RuntimeError("no usable spectrum in this row")
     return total
