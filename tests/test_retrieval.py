@@ -188,6 +188,10 @@ def test_masked_pixels_are_left_out(tmp_path):
     table.to_parquet(tmp_path / "m.parquet")
     pieces = spectra.read_merged(tmp_path / "m.parquet")
     assert sum(len(p.flux) for p in pieces) == 2100 and max(p.error.max() for p in pieces) < 1
+    low, high = pieces[0].wavelength[[1000, 1499]]
+    rest = spectra.read_merged(tmp_path / "m.parquet", skip_wavelengths=[[low, high]])
+    assert sum(len(p.flux) for p in rest) == 1600
+    assert not any(((p.wavelength >= low) & (p.wavelength <= high)).any() for p in rest)
 
 
 def test_photometry_is_the_contrast_of_the_covered_part():
@@ -297,7 +301,7 @@ def test_config_section(tmp_path):
     r = config(tmp_path, species="H2O", skip="H", resolution="1e5", opacities="data").retrieve
     assert (r.species, r.skip, r.resolution, r.opacities) == (["H2O"], ["H"], 1e5, tmp_path / "data")
     assert config(tmp_path).retrieve.species == ["H2O", "CO"]
-    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"noise_factor": 0.5}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
+    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"skip_wavelengths": [3470, 3530]}, {"skip_wavelengths": [[3530, 3470]]}, {"noise_factor": 0.5}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
                   {"sampling": 0}, {"levels": "many"}):
         with pytest.raises(ConfigError, match="retrieve"):
             config(tmp_path, **wrong)

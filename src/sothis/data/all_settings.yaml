@@ -150,6 +150,7 @@ retrieve:
   profile: nodes             # nodes (free temperature at 7 pressures) | eddington (T_int and k_IR, as in the CCF models)
   clouds: false              # true: one grey cloud, 3 more parameters
   skip: []                   # nights or band letters to leave out, e.g. [H]
+  skip_wavelengths: []       # stretches to leave out in all nights, nm, e.g. [[3470, 3530]]
   flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
   flux_error: 0.1            # 0.1 = 10%: how far the flux of a night may be off; only used if priors has a radius
   free_flux: []              # nights or band letters whose flux scale the radius does not set, e.g. [H]

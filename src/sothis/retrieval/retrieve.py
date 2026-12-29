@@ -347,7 +347,7 @@ def retrieve(settings: dict) -> dict:
     folder = Path(settings["folder"])
     folder.mkdir(parents=True, exist_ok=True)
     parameter_ranges(settings)  # complain about priors before the slow part
-    data = spectra.read_merged(settings["spectrum"], settings["skip"])
+    data = spectra.read_merged(settings["spectrum"], settings["skip"], settings.get("skip_wavelengths"))
     log.info("%d nights, %d pieces of spectrum, %d pixels", len({p.night for p in data}), len(data),
              sum(len(p.flux) for p in data))
     start = time.time()

@@ -56,6 +56,7 @@ retrieve:
 | `clouds` | false | add one grey cloud (3 parameters) |
 | `priors` | {} | changes to the table below |
 | `skip` | [] | nights or band letters to leave out |
+| `skip_wavelengths` | [] | stretches to leave out in all nights, `[[from, to]]` in nm, e.g. where the star's other side shows leftovers |
 | `flux_scale` | `night` | `all`: one flux scale for all nights |
 | `flux_error` | 0.1 | how far the flux of a night may be off (0.1 = 10%); only used if `priors` has a `radius` |
 | `free_flux` | [] | nights or band letters whose flux scale stays free although there is a `radius`: spectra with an uncertain brightness |

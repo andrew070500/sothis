@@ -56,10 +56,11 @@ def make_pieces(night: str, wavelength, flux, error) -> list[Piece]:
     return out
 
 
-def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
+def read_merged(path: str | Path, skip: list[str] | None = None, skip_wavelengths=None) -> list[Piece]:
     """Pieces of every night in a merged planet table (``<night>_<n>.wavelength/.flux/.error`` columns).
 
     ``skip``: nights (``<date>_<setting>``) or bands (first letter of the setting) to leave out.
+    ``skip_wavelengths``: stretches [from, to] in nm to leave out in all nights.
     """
     path = Path(path)
     table = pd.read_parquet(path) if path.suffix == ".parquet" else pd.read_csv(path)
@@ -79,6 +80,8 @@ def read_merged(path: str | Path, skip: list[str] | None = None) -> list[Piece]:
         error, night = errors[label], label.rsplit("_", 1)[0]
         smallest = MIN_ERROR if night.rsplit("_", 1)[-1][:1] in ("L", "M") else 0
         good = np.isfinite(wave) & np.isfinite(flux) & trusted[label] & (error > smallest) & (error < largest[night])
+        for low, high in skip_wavelengths or []:
+            good &= ~((wave >= low) & (wave <= high))
         order = np.argsort(wave[good])
         out += make_pieces(night, *(x[good][order] for x in (wave, flux, error)))
     if not out:

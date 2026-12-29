@@ -156,6 +156,7 @@ class RetrieveConfig:
     clouds: bool = False  # one grey cloud
     priors: dict[str, Any] = field(default_factory=dict)  # parameter: [lowest, highest], or a number to fix it
     skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
+    skip_wavelengths: list[list[float]] = field(default_factory=list)  # [from, to] in nm, left out in all nights
     flux_scale: str = "night"  # one free flux scale per night, or all: the same for all nights
     flux_error: float = 0.1  # relative error of the flux calibration per night; only used if priors has a radius
     noise_factor: float = 1.0  # how much larger the real scatter is than random noise; ln L of the spectra is divided by its square
@@ -199,6 +200,12 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
         raise ConfigError("retrieve.profile must be nodes or eddington")
     if r.flux_scale not in ("night", "all"):
         raise ConfigError("retrieve.flux_scale must be night or all")
+    try:
+        r.skip_wavelengths = [[float(low), float(high)] for low, high in r.skip_wavelengths or []]
+    except (TypeError, ValueError):
+        raise ConfigError("retrieve.skip_wavelengths is a list of [from, to] in nm, e.g. [[3470, 3530]]") from None
+    if any(low >= high for low, high in r.skip_wavelengths):
+        raise ConfigError("retrieve.skip_wavelengths: every stretch must be [from, to] with from < to")
     r.photometry = [_check_band(b) for b in r.photometry or []]
     if r.free_flux and r.flux_scale == "all":
         raise ConfigError("retrieve.free_flux needs flux_scale: night")
