@@ -28,6 +28,11 @@ _default_model = "data/MODELS/prt-flux_wl-2800nm-4800nm_species-H2O_vmr-1.00e-04
 peak_kms = 70 # parker et al. 70km/s
 
 
+# which spectra a pass works on, for the printed output
+PLANET_SIDE = "planet side"
+OTHER_SIDE = "other side of the star"
+
+
 ######################
 ##### Functions ######
 ######################
@@ -42,8 +47,8 @@ def scatter_floor(error, n_pixels=51, fraction=0.5):
     return np.maximum(error, fraction * error.rolling(n_pixels, center=True, min_periods=1).median())
 
 
-def compute_errors(spectra, chunk_labels):
-    """Collect the per-pixel error of every chunk.
+def compute_errors(spectra, chunk_labels, what=""):
+    """Collect the per-pixel error of every chunk (``what`` is added to the printed line).
 
     Returns ``{chunk_label: {'error': Series, 'wavelength': Series}}``. K-band
     chunks (except 2024-10-21_K2166) use the ``.additional_error`` column
@@ -52,7 +57,7 @@ def compute_errors(spectra, chunk_labels):
     """
     errors = {}
 
-    with Task("Computing the error..."):
+    with Task(f"Computing the errors{f' ({what})' if what else ''}..."):
         for chunk_label in FancyIter(chunk_labels):
 
             if('K' in chunk_label and '2024-10-21_K2166' not in chunk_label
@@ -72,7 +77,7 @@ def compute_errors(spectra, chunk_labels):
     return errors
 
 
-def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, WEIGHT, SUBTRACT=False, autocorrelation=False):
+def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, WEIGHT, SUBTRACT=False, autocorrelation=False, what=""):
     """Cross-correlate every chunk with its model and return the per-chunk results.
 
     spectra: merged table (``<label>.wavelength/.flux/...`` columns).
@@ -84,6 +89,7 @@ def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocitie
     SUBTRACT: ``[factor, offset]`` to subtract ``factor * model - offset`` from
     the data first (molecule-subtraction test), or False.
     autocorrelation: replace the data by the model (model autocorrelation).
+    what: which CCFs these are, added to the printed line.
 
     Returns ``w_dict`` with, per chunk, ``<label>.ccfs`` (CCF array),
     ``<label>.weight`` (number of informative model pixels, 0 if the chunk is
@@ -102,7 +108,7 @@ def compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocitie
         )
     )
 
-    with Task("Computing the CCFs..."):
+    with Task(f"Computing the CCFs{f' ({what})' if what else ''}..."):
 
          for chunk_label in FancyIter(chunk_labels):
              with FancyIter.silence(): # avoid print statements for function 'cross_correlate'
@@ -437,29 +443,28 @@ def run_weighted_ccf(
     ### Compute errors and CCFs ###
     ###############################
     # planet
-    errors = compute_errors(spectra, chunk_labels)
-    w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, subtract)
+    errors = compute_errors(spectra, chunk_labels, what=PLANET_SIDE)
+    w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, subtract, what=PLANET_SIDE)
     # anti planet
     anti_w_dict = None
     if anti_snr and not(exotic_mol) and anti_spectra is not None:
         anti_chunk_labels = [col.replace('.flux', '') for col in anti_spectra.columns if col.endswith('.flux')]
-        anti_errors = compute_errors(anti_spectra, anti_chunk_labels)
-        anti_w_dict = compute_ccfs(anti_spectra, anti_errors, anti_chunk_labels, chunk_contrast_models, velocities, err_weight)
+        anti_errors = compute_errors(anti_spectra, anti_chunk_labels, what=OTHER_SIDE)
+        anti_w_dict = compute_ccfs(anti_spectra, anti_errors, anti_chunk_labels, chunk_contrast_models, velocities, err_weight, what=OTHER_SIDE)
     # copies of the chunk CCFs: the dictionaries are rescaled below
     chunk_ccfs = {"planet": dict(w_dict)}
     noise_from = noise_choice(noise, planet, species)  # "noise" is reused below
     use_largest_noise = noise_from != "anti"
     if use_largest_noise:
-        chunk_ccfs["auto"] = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True)
+        chunk_ccfs["auto"] = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True, what="model with itself, for its side peaks")
         if anti_w_dict is not None:
             chunk_ccfs["anti"] = dict(anti_w_dict)
         elif anti_snr and anti_spectra is not None:
             other_labels = [col.replace('.flux', '') for col in anti_spectra.columns if col.endswith('.flux')]
-            chunk_ccfs["anti"] = compute_ccfs(anti_spectra, compute_errors(anti_spectra, other_labels), other_labels, chunk_contrast_models, velocities, err_weight)
+            chunk_ccfs["anti"] = compute_ccfs(anti_spectra, compute_errors(anti_spectra, other_labels, what=OTHER_SIDE), other_labels, chunk_contrast_models, velocities, err_weight, what=OTHER_SIDE)
     # autocorrelation
     if anti_w_dict is None and exotic_mol:
-        Message("Autocorrelation...", "#")
-        anti_w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True)
+        anti_w_dict = compute_ccfs(spectra, errors, chunk_labels, chunk_contrast_models, velocities, err_weight, autocorrelation=True, what="model with itself, for the 'anti' noise")
 
 
     ################################
@@ -571,13 +576,19 @@ def run_weighted_ccf(
                 if 'snr' in k
             ])
             snr_keys = [key for key in w_dict.keys() if 'snr' in key]
-            for l, e in zip(snr_keys, snr): print(f"{l}: {e}")
             if setting_diagnostics:
                 # each setting on its own: a real planet signal shows in the planet column only
                 print("per setting S/N (planet / anti, before weighting):")
                 for setting in sorted(setting_diagnostics):
                     p_snr, a_snr = setting_diagnostics[setting]
                     print(f"  {setting}: {p_snr:6.2f} / {a_snr:6.2f}")
+                for key in sorted(snr_keys):
+                    if key[:-len('.snr')] not in setting_diagnostics:
+                        print(f"  {key[:-len('.snr')]}: no usable data")
+            else:
+                print("per setting weight from the H2O reference:" if exotic_mol else "per setting S/N (planet, before weighting):")
+                for key, value in sorted(zip(snr_keys, snr)):
+                    print(f"  {key[:-len('.snr')]}: {float(value):#.4g}")
             # weight of each observation in the final CCF
             if night_weights == "equal":
                 final_weights = np.array([1.0 if np.isfinite(c).all() and np.any(c != 0) else 0.0 for c in total_ccf])
