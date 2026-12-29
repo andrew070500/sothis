@@ -13,6 +13,7 @@ if __name__ == "__main__":
 
 import logging
 import os
+import warnings
 
 from astropy import units as u
 from astropy import constants as const
@@ -234,7 +235,11 @@ class Velocity:
         """
         Returns the mean anomaly of the planet at the given date (rad)
         """
-        mean_anomaly = (2 * np.pi * u.rad) * (planet["date"] - Time(planet['epoch_of_periastron'],format='jd')) / planet["orbital_period"]
+        with warnings.catch_warnings():
+            # the periastron can be years ahead, where leap seconds are not known yet ("dubious year"): a few seconds at most
+            warnings.filterwarnings("ignore", message=".*dubious year")
+            periastron = Time(planet['epoch_of_periastron'], format='jd').tai
+        mean_anomaly = (2 * np.pi * u.rad) * (planet["date"] - periastron) / planet["orbital_period"]
         mean_anomaly%=2*np.pi*u.rad
         return mean_anomaly
     

@@ -162,8 +162,14 @@ and `postavg_planet_spectrum_bgsub_anti_nomodel_<i>.dat` (planet `i`), and
 (barycentric + systemic + planet orbital velocity). All-rows spectra are a
 blind search, so by default (`all_rows_frame: system`) only the barycentric and
 systemic velocities are removed: a CCF peak at 0 km/s is the star, a peak
-elsewhere is a candidate planet. `all_rows_frame: planet` applies the first
-planet's velocity as well.
+elsewhere is a candidate planet. `all_rows_frame: planet` applies the velocity
+of the (first) analysed planet as well.
+
+**One planet at a time.** With several planets extracted, `sothis analyse
+betapic.yaml --planet c` (or `planet: c` under `analyse:`) runs the steps after
+`merge` for that planet only. `merge` keeps all planets, so another one can be
+analysed later without repeating it. An extracted planet that can't be merged
+(no name or no orbit) stops the run only if it is analysed.
 
 **Planet vs anti.** For planet spectra the plain file is the planet and the
 `_anti_` file is the noise reference; the reported S/N uses the anti CCF

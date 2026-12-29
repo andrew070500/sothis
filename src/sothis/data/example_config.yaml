@@ -54,6 +54,7 @@ extract:                   # skipped for pycrires and HiRISE nights, whose reduc
 analyse:                   # preprocess -> merge -> model -> CCF -> plot
   spectra: auto            # auto (follow the extraction) | planets | all_rows | both
   # planet_names: [bet Pic b]   # NASA Exoplanet Archive names, one per extracted planet; default "<target> <planet>"
+  # planet: b              # analyse only this planet (or: sothis analyse --planet b); default: every planet named in the config
   cut_tellurics: false     # true: locate_telluric_lines on the star, then cut those lines in preprocess
   subtract_star_lines: false  # true: fit the star's leftover lines to every spectrum and subtract them (tested in L and M)
   check_wavelengths: true     # L and M: check the wavelengths with the telluric lines and correct wrong pieces

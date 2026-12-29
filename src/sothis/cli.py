@@ -183,10 +183,12 @@ def cmd_extract(args) -> int:
 
 
 def cmd_analyse(args) -> int:
-    """``sothis analyse``: run the analysis stage (``--steps`` subset, ``--force``)."""
+    """``sothis analyse``: run the analysis stage (``--steps`` subset, ``--planet``, ``--force``)."""
     from .stages import analyse
 
-    analyse.run_stage(_load(args), steps=args.steps, force=args.force)
+    cfg = _load(args)
+    cfg.analyse.planet = args.planet or cfg.analyse.planet
+    analyse.run_stage(cfg, steps=args.steps, force=args.force)
     return 0
 
 
@@ -242,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("analyse", cmd_analyse, "preprocess, merge and cross-correlate")
     sp.add_argument("--steps", nargs="+", metavar="STEP",
                     help="collect tellurics preprocess merge model ccf plot")
+    sp.add_argument("--planet", metavar="PLANET", help="analyse only this planet, e.g. b (instead of 'analyse: planet:')")
     sp.add_argument("--force", action="store_true")
     sp = add("run", cmd_run, "reduce, extract and analyse, skipping finished work")
     sp.add_argument("--only", nargs="+", metavar="OBS")
