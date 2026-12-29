@@ -145,7 +145,7 @@ numpy build sets the last digits (about 1e-15) of the spectra.
 | key | default | meaning |
 |---|---|---|
 | `extraction` | `all_rows` | `planets` (optimal extraction at each planet and its mirror position), `all_rows` (every slit row), `both` |
-| `planets` | target name + planet letters | `whereistheplanet` names, e.g. `[betapicb, betapicc]` |
+| `planets` | target name + planet letters (bet Pic becomes `betapic`) | `whereistheplanet` names, e.g. `[betapicb, betapicc]` |
 | `normalised_total_flux` | `true` | fit the 2D PSF spline against normalised total flux per column (`false`: against wavelength) |
 | `uniform_knots` | `true` | spline knots on a uniform grid |
 | `check_plots` | `false` | write diagnostic plots during PSF subtraction |
@@ -159,7 +159,8 @@ The older form `modes: [all]` or `modes: [betapicb, ...]` is still accepted.
 | key | default | meaning |
 |---|---|---|
 | `spectra` | `auto` | `auto` (follow the extraction), `planets`, `all_rows`, `both` |
-| `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order |
+| `planet_names` | `"<target> <planet>"` | NASA Exoplanet Archive names, one per extracted planet, in extraction order. Extracted planets missing here get their name from `extract: planets:` |
+| `planet` | all named planets | the one planet to analyse, `b` or `bet Pic b`; `sothis analyse --planet b` does the same for one run. collect, preprocess and merge still handle every extracted planet; model, subtract, ccf and plot only this one. Without it, every planet in `planet_names` (or `target: planets:`) is analysed, each on its own |
 | `cut_tellurics` | `false` | locate telluric lines in the stellar spectrum and cut them in preprocess |
 | `subtract_star_lines` | `false` | fit the star's own lines (star and Earth's atmosphere) to every spectrum and subtract them in preprocess, before the CCF. Tested in the L and M bands only. Rerun preprocess, merge and ccf with `--force` after changing it |
 | `check_wavelengths` | `true` | L and M nights: compare every piece of the star's spectrum (one detector and order) with the telluric model molecfit fitted that night. Pieces off by more than 6 km/s are corrected at the end of preprocess, for planet, anti and all rows, and listed in a warning and in `spectra/<night>/wavelength_check.json`. The extracted `.dat` files are not changed. Pieces with too few telluric lines are left as they are, unless most of the night is off. K, H and J nights reduced with pycrires: the star is compared with the sky model of the reduction, and a warning lists the parts that don't match; nothing is corrected |

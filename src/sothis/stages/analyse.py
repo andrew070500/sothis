@@ -16,6 +16,9 @@ Every step works on both kinds of extraction (planet spectra and all rows):
     plot        sothis.analysis.plot on every planet CCF -> plots/<ccf name>.png
                 (all_rows: the detection map is drawn by ccf_map)
 
+``analyse.planet`` picks one planet for the steps after merge; up to merge every
+extracted planet is handled.
+
 Every path is passed explicitly, so none of the scripts' ``data/CRIRES/...``
 defaults are used. Files SOTHIS writes:
 
@@ -146,6 +149,10 @@ class Analysis:
         self.cfg = cfg
         self.a = cfg.analyse
         self.modes = cfg.analysis_modes()
+        try:
+            self.analysed = cfg.analysed_planets()  # file numbers of the planets to analyse
+        except ConfigError as exc:
+            raise StepFailed(str(exc)) from exc
         self.layout = ProjectLayout(cfg.project)
         self.band = band
         self.nights = nights
@@ -221,15 +228,24 @@ class Analysis:
         return sorted(n for n in wanted
                       if ("all_rows" in self.modes if n == ALL_ROWS else "planets" in self.modes))
 
+    def _analysed_names(self) -> list[str]:
+        """:meth:`_common_names` without the planets that are not analysed."""
+        names = self._common_names()
+        if "planets" in self.modes and self.a.planet and not any(planet_index(n) in self.analysed for n in names):
+            raise StepFailed(f"No spectrum of {self.planets()[0]} that every night has "
+                             f"({PLANET_GLOB.replace('*', str(self.analysed[0]))}): extract it, or mark the nights "
+                             "without it with 'skip: true'")
+        return [n for n in names if n == ALL_ROWS or planet_index(n) in self.analysed]
+
     def merged(self, dat_name: str, suffix: str = ".parquet") -> Path:
         """Path of the merged table for extracted file ``dat_name`` (``.parquet`` or ``.csv``)."""
         return self.spectra / f"{Path(dat_name).stem}{MERGED}{suffix}"
 
     def planet_for(self, dat_name: str) -> str:
-        """NASA Exoplanet Archive name of the planet a spectrum belongs to (all rows: the first planet)."""
+        """NASA Exoplanet Archive name of the planet a spectrum belongs to (all rows: the first planet analysed)."""
         idx = planet_index(dat_name)
         try:
-            return self.cfg.planet_name(idx or 0)
+            return self.cfg.planet_name(self.analysed[0] if idx is None else idx)
         except ConfigError as exc:
             raise StepFailed(str(exc)) from exc
 
@@ -374,16 +390,27 @@ class Analysis:
                 if not use:
                     raise StepFailed("analyse.all_rows_skip leaves no night for the all-rows map")
             inputs = [output_path(self.spectra / n / name) for n in use]
-            if not force and not _outdated(out, *inputs) and (
+            frame = self.frame_for(name)
+            # all rows in the planet frame hold the velocity of one planet: merge again for another one
+            shifted = out.with_name(out.name + ".planet")
+            other = (name == ALL_ROWS and frame == "planet"
+                     and (shifted.read_text() if shifted.exists() else self.cfg.planet_name(0)) != self.planet_for(name))
+            if not force and not other and not _outdated(out, *inputs) and (
                     not want_csv or not _outdated(self.merged(name, ".csv"), *inputs)):
                 continue
-            frame = self.frame_for(name)
             log.info("merge %s (%s frame)", name, frame)
             try:
                 merge_folder(self.spectra, csv_name, self.planet_for(name), frame,
                              self.a.merge_options.get("chunk_gap", 1000), want_csv, use)
-            except (OSError, ValueError, KeyError) as exc:
+            except (OSError, ValueError, KeyError, StepFailed) as exc:
+                if name != ALL_ROWS and planet_index(name) not in self.analysed:
+                    log.warning("merge: %s left out, its planet is not analysed: %s", name, exc)
+                    continue
+                if isinstance(exc, StepFailed):
+                    raise
                 raise StepFailed(f"merge {name}: {exc}") from exc
+            if name == ALL_ROWS:
+                shifted.write_text(self.planet_for(name) if frame == "planet" else "")
 
     def _need_models(self) -> None:
         if not self.a.models:
@@ -393,9 +420,8 @@ class Analysis:
             )
 
     def planets(self) -> list[str]:
-        """NASA Exoplanet Archive names of every extracted planet, in file order."""
-        n = len(self.a.planet_names or self.cfg.planets)
-        return [self.cfg.planet_name(i) for i in range(n)]
+        """NASA Exoplanet Archive names of the planets to analyse, in file order."""
+        return [self.cfg.planet_name(i) for i in self.analysed]
 
     def _models(self, planet: str, force: bool, build: bool) -> list[Path]:
         """Models in ``analyse.models`` for ``planet``; builds missing ones if ``build``.
@@ -517,7 +543,7 @@ class Analysis:
         sub = self.a.subtract
         if sub is None:
             return
-        names = [n for n in self._common_names() if n != ALL_ROWS and "_anti_" not in n]
+        names = [n for n in self._analysed_names() if n != ALL_ROWS and "_anti_" not in n]
         if not names:
             log.warning("subtract: only planet spectra are subtracted, and there are none (analyse.spectra)")
             return
@@ -600,7 +626,7 @@ class Analysis:
     def ccf(self, force: bool) -> None:
         """Cross-correlate each merged spectrum with each model: planets via ``weighted_ccf_refactored`` -> ``results/<spectrum>_<species>_<vmr>.ccf``; all rows via :meth:`_ccf_map`."""
         self._need_models()
-        names = self._common_names()
+        names = self._analysed_names()
         co = dict(self.a.ccf_options)
         map_only = {k: co.pop(k) for k in ("workers", "pixel_scale_arcsec", "center_row", "map_weights") if k in co}
         common = [fancy(k, v) for k, v in co.items()] + [fancy("show", self.a.show)]
@@ -704,7 +730,7 @@ class Analysis:
     def _current_ccfs(self) -> set[str] | None:
         """Names of the planet .ccf files the current models give (None if that can't be worked out)."""
         try:
-            names = self._common_names()
+            names = self._analysed_names()
             out = set()
             for name in names:
                 if "_anti_" in name or name == ALL_ROWS:
@@ -718,7 +744,7 @@ class Analysis:
         """whereistheplanet name (extract.planets) of ``planet``, for the expected position in the map."""
         names = self.cfg.extract.planets or []
         try:
-            return names[self.planets().index(planet)]
+            return names[self.analysed[self.planets().index(planet)]]
         except (ValueError, IndexError):
             return None
 
@@ -749,7 +775,7 @@ class Analysis:
         current = self._current_ccfs()
         for ccf in sorted(self.results.glob("*.ccf")):
             if current is not None and ccf.name not in current:
-                log.info("plot: skipping %s (not from the current 'analyse: models:')", ccf.name)
+                log.info("plot: skipping %s (not from the current 'analyse: models:' and planet)", ccf.name)
                 continue
             png = self.plots / f"{ccf.stem}.png"
             if not force and not _outdated(png, ccf):
@@ -819,7 +845,7 @@ def run_stage(cfg: Config, steps: list[str] | None = None, force: bool = False) 
     # (preprocess is per night; merge and CCF combine every night).
     an = Analysis(cfg)
     an.layout.create()
-    log.info("== analyse: spectra %s", " + ".join(an.modes))
+    log.info("== analyse: spectra %s, %s", " + ".join(an.modes), ", ".join(an.planets()))
     for step in STEPS:  # always in pipeline order
         if step in steps:
             log.info("== analyse: %s", step)

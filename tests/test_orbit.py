@@ -87,3 +87,10 @@ def test_wrong_orbit_stops(tmp_path, change, message):
 def test_misspelled_target_key_stops(tmp_path):
     with pytest.raises(ConfigError, match="'target': unknown keys.*systemic_velocty"):
         config(tmp_path, systemic_velocty=3)
+
+
+def test_future_periastron_gives_no_date_warning(velocity, recwarn):
+    velocity("bet Pic b", "2021-11-11")  # b's periastron is in 2037
+    assert not [w for w in recwarn if "dubious year" in str(w.message)]
+    velocity("bet Pic b", "2045-01-01")  # a wrong date of an observation still warns
+    assert [w for w in recwarn if "dubious year" in str(w.message)]

@@ -75,13 +75,13 @@ def test_extract_builds_routine_arguments(tmp_path, monkeypatch):
     assert cmd[cmd.index("-obs_num") + 1] == "6"          # 2 x AmB files, as PSF_routine.sh
     assert cmd[cmd.index("-ntf") + 1] == ""              # False under argparse type=bool
     assert cmd[cmd.index("-f") + 1].endswith("2022-04-05_M4368/extr/")
-    assert cmd[cmd.index("-em") + 1:] == ["betpicb"]      # from target 'bet Pic' + planet b
+    assert cmd[cmd.index("-em") + 1:] == ["betapicb"]      # from target 'bet Pic' + planet b
     assert calls[1][calls[1].index("-em") + 1:] == ["all"]
 
 
 @pytest.mark.parametrize("extract,mode,planets", [
-    ({}, "all_rows", ["betpicb"]),
-    ({"modes": ["all"]}, "all_rows", ["betpicb"]),
+    ({}, "all_rows", ["betapicb"]),
+    ({"modes": ["all"]}, "all_rows", ["betapicb"]),
     ({"modes": ["betapicb", "betapicc"]}, "planets", ["betapicb", "betapicc"]),
     ({"extraction": "both", "planets": ["betapicc"]}, "both", ["betapicc"]),
 ])
@@ -547,7 +547,7 @@ def test_pycrires_defaults_without_modes(tmp_path):
     cfg = Config.load(write_cfg(tmp_path, reduce={"reducer": "pycrires"}))
     assert extraction_for(cfg) == "all_rows" and planets_for(cfg) == []
     cfg = Config.load(write_cfg(tmp_path, reduce={"reducer": "pycrires"}, extract={"extraction": "planets"}))
-    assert extraction_for(cfg) == "planets" and planets_for(cfg) == ["betpicb"]
+    assert extraction_for(cfg) == "planets" and planets_for(cfg) == ["betapicb"]
 
 
 def test_rotational_broadening_matches_analytic_kernel():

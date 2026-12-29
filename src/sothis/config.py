@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from .orbit import check as check_orbits
+from .orbit import plain_name
 from .systemic import systemic_velocity
 
 
@@ -27,6 +28,15 @@ def _path(value: str | None, base: Path) -> Path | None:
         return None
     p = Path(str(value)).expanduser()
     return p if p.is_absolute() else (base / p).resolve()
+
+
+def wip_system(target: str) -> str:
+    """Star name as whereistheplanet writes it: lower case, no spaces or dots.
+
+    beta Pic is betapic there, also when the target has its NASA archive name (bet Pic).
+    """
+    name = "".join(target.lower().replace(".", "").replace("*", "").split())
+    return "betapic" if name in ("betpic", "betapic", "betpictoris", "betapictoris") else name
 
 
 def band_of(setting: str | None) -> str:
@@ -126,6 +136,9 @@ class AnalyseConfig:
     # NASA Exoplanet Archive names, in the order of the extracted planets
     # (postavg_..._nomodel_0.dat is the first). Default: "<target> <planet>".
     planet_names: list[str] | None = None
+    # the one planet to analyse ("c" or "bet Pic c"); None: every planet with a name. The steps
+    # up to merge still handle every extracted planet
+    planet: str | None = None
     cut_tellurics: bool = False  # needs locate_telluric_lines on the star first
     subtract_star_lines: bool = False  # fit and subtract the star's leftover lines in preprocess
     check_wavelengths: bool = True  # L and M: check the wavelengths with the telluric lines, correct wrong pieces
@@ -335,12 +348,15 @@ def _analyse_section(data: dict[str, Any], base: Path) -> AnalyseConfig:
     if ccf_options.get("noise", "auto") not in NOISE:
         raise ConfigError(f"analyse.ccf_options.noise must be one of {NOISE}")
 
+    if isinstance(data.get("planet"), (list, tuple, dict)):
+        raise ConfigError("analyse.planet is one planet, e.g. b or bet Pic b")
     names = data.get("planet_names")
     if isinstance(names, str):
         names = [names]
     return AnalyseConfig(
         spectra=spectra,
         planet_names=[str(n) for n in names] if names else None,
+        planet=str(data["planet"]) if data.get("planet") else None,
         cut_tellurics=bool(data.get("cut_tellurics", False)),
         subtract_star_lines=bool(data.get("subtract_star_lines", False)),
         check_wavelengths=bool(data.get("check_wavelengths", True)),
@@ -471,6 +487,7 @@ class Config:
             extra=raw,
         )
         cfg._normalise_extract()
+        cfg.analysed_planets()  # raises if analyse.planet is not one of the extracted planets
         return cfg
 
     def _normalise_extract(self) -> None:
@@ -486,9 +503,7 @@ class Config:
             raise ConfigError(f"extract.apply_flat must be true or false, not {ex.apply_flat!r}")
         if ex.planets is None:
             named = [m for m in modes if m != "all"]
-            ex.planets = named or [
-                "".join(self.target.lower().replace(".", "").split()) + p for p in self.planets
-            ]
+            ex.planets = named or [wip_system(self.target) + p for p in self.planets]
 
     # ------------------------------------------------------------------
     def reducer_for(self, setting: str | None, obs: "Observation | None" = None, hirise: bool = False) -> str:
@@ -524,10 +539,66 @@ class Config:
 
     def planet_name(self, index: int = 0) -> str:
         """NASA Exoplanet Archive name of the index-th extracted planet."""
-        names = self.analyse.planet_names or [f"{self.target} {p}" for p in self.planets]
+        names = self.planet_names()
         if index >= len(names):
             raise ConfigError(
                 f"No planet name for extracted planet {index}: set 'analyse: planet_names:' "
                 f"(one NASA Exoplanet Archive name per planet, e.g. ['bet Pic b', 'bet Pic c'])"
             )
         return names[index]
+
+    def _extraction_order(self) -> list[str]:
+        """whereistheplanet names in the order of the extracted files."""
+        if self.reduce.reducer == "pycrires":
+            given = (self.extra.get("pycrires") or {}).get("planets")
+            if given:
+                return [str(p) for p in given]
+        return self.extract.planets or []
+
+    def _named_planets(self) -> list[str]:
+        """The planets named in the config: ``analyse.planet_names``, else ``target.planets``."""
+        return self.analyse.planet_names or [f"{self.target} {p}" for p in self.planets]
+
+    def _misplaced(self) -> tuple[str, str] | None:
+        """First (extracted planet, name given to it) with different letters, or None."""
+        for extracted, name in zip(self._extraction_order(), self._named_planets()):
+            if extracted[-1:].lower() != name[-1:].lower():
+                return extracted, name
+        return None
+
+    def planet_names(self) -> list[str]:
+        """Archive names of the extracted planets, in file order.
+
+        Planets that were extracted but are not named in the config get theirs
+        from ``extract.planets`` (betapicc of target bet Pic -> bet Pic c).
+        """
+        names = list(self._named_planets())
+        if self._misplaced():
+            return names
+        star = wip_system(self.target)
+        for extracted in self._extraction_order()[len(names):]:
+            if len(extracted) != len(star) + 1 or not extracted.lower().startswith(star):
+                break
+            names.append(f"{self.target} {extracted[-1].lower()}")
+        return names
+
+    def planet_index(self, planet: str) -> int:
+        """File number of an extracted planet, given its letter or its name."""
+        names = self.planet_names()
+        want = str(planet).strip()
+        found = [i for i, name in enumerate(names)
+                 if (name[-1:].lower() == want.lower() if len(want) == 1 else plain_name(name) == plain_name(want))]
+        if len(found) != 1:
+            raise ConfigError(f"planet {want!r} is not one of the extracted planets ({', '.join(names)}). 'extract: planets:' "
+                              "and 'analyse: planet_names:' list them, in the order of the extraction")
+        wrong = self._misplaced()
+        if wrong:
+            raise ConfigError(f"the extracted planet {wrong[0]!r} is called {wrong[1]!r} in the config: 'analyse: planet_names:' "
+                              "(or 'target: planets:') must list every extracted planet, in the order of 'extract: planets:'")
+        return found[0]
+
+    def analysed_planets(self) -> list[int]:
+        """File numbers of the planets to analyse: ``analyse.planet``, or every planet named in the config."""
+        if self.analyse.planet:
+            return [self.planet_index(self.analyse.planet)]
+        return list(range(len(self._named_planets())))
