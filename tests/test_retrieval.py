@@ -307,6 +307,34 @@ def test_config_section(tmp_path):
             config(tmp_path, **wrong)
 
 
+def test_one_planet_by_letter_name_or_number(tmp_path, monkeypatch):
+    from sothis import cli
+    from sothis.config import Config, ConfigError
+    from sothis.stages import retrieve as stage
+
+    def raw(planet=None, analysed=None):
+        return {"target": {"name": "bet Pic", "planets": ["b", "c"]}, "project": str(tmp_path),
+                "analyse": {"planet": analysed}, "retrieve": {"planet": planet}}
+
+    for planet, analysed, wanted in ((None, None, 0), ("c", None, 1), ("bet Pic c", None, 1), (1, None, 1), ("0", "c", 0),
+                                     (None, "c", 1), ("b", "c", 0)):
+        assert Config.from_dict(raw(planet, analysed), tmp_path).retrieved_planet() == wanted
+    for wrong in ("e", ["b", "c"], -1):
+        with pytest.raises(ConfigError, match="planet"):
+            Config.from_dict(raw(wrong), tmp_path)
+
+    (tmp_path / "spectra").mkdir()
+    for i in (0, 1):
+        (tmp_path / f"spectra/postavg_planet_spectrum_bgsub_nomodel_{i}_preprocessed_allspectra.parquet").write_bytes(b"x")
+    monkeypatch.setattr(stage, "missing", list)
+    monkeypatch.setattr(stage, "run", lambda *a, **k: None)
+    file = tmp_path / "c.yaml"
+    file.write_text(json.dumps(raw("b")))
+    assert cli.main(["retrieve", str(file), "--planet", "c"]) == 0
+    settings = json.loads((tmp_path / "retrieval/retrieval/settings.json").read_text())
+    assert settings["planet"] == "bet Pic c" and "nomodel_1" in settings["spectrum"]
+
+
 def test_stage_says_what_is_not_installed(tmp_path, monkeypatch):
     from sothis.runner import StepFailed
     from sothis.stages import retrieve as stage

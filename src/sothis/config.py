@@ -163,7 +163,7 @@ class AnalyseConfig:
 class RetrieveConfig:
     """The ``retrieve:`` section: free retrieval of one planet with BeAR (``sothis retrieve``, optional install)."""
     name: str = "retrieval"  # folder below <project>/retrieval; another name keeps an earlier run
-    planet: int = 0  # which extracted planet: 0 is the first
+    planet: int | str | None = None  # letter, name or file number (0: first); default: analyse.planet, else the first
     species: list[str] = field(default_factory=lambda: ["H2O", "CO"])  # H2O, CO, 13CO, ...; H2O__POKAZATEL picks a line list
     profile: str = "nodes"  # nodes: free temperatures; eddington: T_int and k_IR, as the CCF templates
     clouds: bool = False  # one grey cloud
@@ -222,18 +222,20 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
     r.photometry = [_check_band(b) for b in r.photometry or []]
     if r.free_flux and r.flux_scale == "all":
         raise ConfigError("retrieve.free_flux needs flux_scale: night")
+    if isinstance(r.planet, (list, tuple, dict, bool, float)):
+        raise ConfigError("retrieve.planet is one planet, e.g. b or bet Pic b")
     r.priors = r.priors or {}
     if not isinstance(r.priors, dict):
         raise ConfigError("retrieve.priors is a mapping: {log_g: [3.5, 5]}")
     try:  # YAML reads 1e5 as text
         r.limb_darkening, r.resolution, r.flux_error = float(r.limb_darkening), float(r.resolution), float(r.flux_error)
         r.noise_factor = float(r.noise_factor)
-        for key in ("planet", "sampling", "levels", "live_points", "effective_samples", "cores"):
+        for key in ("sampling", "levels", "live_points", "effective_samples", "cores"):
             setattr(r, key, int(getattr(r, key)))
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"retrieve: {exc}") from exc
-    if min(r.sampling, r.live_points, r.effective_samples) < 1 or r.levels < 10 or min(r.cores, r.planet) < 0:
-        raise ConfigError("retrieve: sampling, levels, live_points, effective_samples, cores or planet is too small")
+    if min(r.sampling, r.live_points, r.effective_samples) < 1 or r.levels < 10 or r.cores < 0:
+        raise ConfigError("retrieve: sampling, levels, live_points, effective_samples or cores is too small")
     if not r.noise_factor >= 1:
         raise ConfigError("retrieve.noise_factor must be 1 or larger")
     if not r.flux_error > 0:
@@ -488,6 +490,7 @@ class Config:
         )
         cfg._normalise_extract()
         cfg.analysed_planets()  # raises if analyse.planet is not one of the extracted planets
+        cfg.retrieved_planet()
         return cfg
 
     def _normalise_extract(self) -> None:
@@ -596,6 +599,13 @@ class Config:
             raise ConfigError(f"the extracted planet {wrong[0]!r} is called {wrong[1]!r} in the config: 'analyse: planet_names:' "
                               "(or 'target: planets:') must list every extracted planet, in the order of 'extract: planets:'")
         return found[0]
+
+    def retrieved_planet(self) -> int:
+        """File number of the planet to retrieve: ``retrieve.planet``, else ``analyse.planet``, else the first."""
+        planet = self.analyse.planet if self.retrieve.planet is None else self.retrieve.planet
+        if planet is None:
+            return 0
+        return int(planet) if str(planet).isdigit() else self.planet_index(str(planet))
 
     def analysed_planets(self) -> list[int]:
         """File numbers of the planets to analyse: ``analyse.planet``, or every planet named in the config."""

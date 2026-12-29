@@ -91,6 +91,7 @@ extract:
 analyse:
   spectra: auto              # auto (follow the extraction) | planets | all_rows | both. sothis retrieve needs planets or both
   planet_names: null         # NASA Exoplanet Archive names, one per extracted planet; null = "<target> <planet>"
+  planet: null               # analyse only this planet, e.g. c; null = every planet in target: planets
   cut_tellurics: false       # true: find the telluric lines in the star and cut them out
   subtract_star_lines: false # true: fit and subtract the star's leftover lines (tested in L and M)
   check_wavelengths: true    # L and M: correct pieces whose telluric lines are in the wrong place
@@ -145,7 +146,7 @@ analyse:
 # ---------------------------------------- sothis retrieve (optional install, needs BeAR)
 retrieve:
   name: retrieval            # results in <project>/retrieval/<name>; a new name keeps the earlier run
-  planet: 0                  # which extracted planet: 0 = first
+  planet: null               # one planet, e.g. b or bet Pic b; null = analyse: planet, else the first
   species: [H2O, CO]         # each gets a free abundance. H2O__POKAZATEL picks a line list
   profile: nodes             # nodes (free temperature at 7 pressures) | eddington (T_int and k_IR, as in the CCF models)
   clouds: false              # true: one grey cloud, 3 more parameters

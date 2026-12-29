@@ -50,7 +50,7 @@ retrieve:
 | key | default | |
 |---|---|---|
 | `name` | `retrieval` | folder of this run |
-| `planet` | 0 | which extracted planet (0 = first) |
+| `planet` | `analyse: planet`, else the first | one planet: letter or name (`c`, `bet Pic c`), or its file number (0 = first); `sothis retrieve <config> --planet c` does the same. Give every planet its own `name` |
 | `species` | `[H2O, CO]` | molecules, each with a free abundance |
 | `profile` | `nodes` | `nodes`: temperature free at 7 pressures, never rising with height; `eddington`: `T_int` and `k_IR` as in the CCF templates |
 | `clouds` | false | add one grey cloud (3 parameters) |

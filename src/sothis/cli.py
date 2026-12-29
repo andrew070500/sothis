@@ -200,10 +200,12 @@ def cmd_analyse(args) -> int:
 
 
 def cmd_retrieve(args) -> int:
-    """``sothis retrieve``: free retrieval with BeAR (optional install; ``--force`` starts over)."""
+    """``sothis retrieve``: free retrieval with BeAR (optional install; ``--planet``, ``--force`` starts over)."""
     from .stages import retrieve
 
-    retrieve.run_stage(_load(args), force=args.force)
+    cfg = _load(args)
+    cfg.retrieve.planet = args.planet or cfg.retrieve.planet
+    retrieve.run_stage(cfg, force=args.force)
     return 0
 
 
@@ -263,6 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--planet", metavar="PLANET", help="analyse only this planet, e.g. b (instead of 'analyse: planet:')")
     sp.add_argument("--force", action="store_true")
     sp = add("retrieve", cmd_retrieve, "free retrieval of a planet's atmosphere (BeAR, optional install)")
+    sp.add_argument("--planet", metavar="PLANET", help="retrieve this planet, e.g. b (instead of 'retrieve: planet:')")
     sp.add_argument("--force", action="store_true", help="start over instead of continuing or keeping an earlier run")
     sp = add("run", cmd_run, "reduce, extract and analyse, skipping finished work")
     sp.add_argument("--only", nargs="+", metavar="OBS")

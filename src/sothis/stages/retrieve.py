@@ -38,7 +38,7 @@ def settings_of(cfg: Config) -> dict:
 
     r = cfg.retrieve
     analysis = Analysis(cfg)
-    name = PLANET_GLOB.replace("*", str(r.planet))
+    name = PLANET_GLOB.replace("*", str(cfg.retrieved_planet()))
     spectrum = require(analysis.merged(name), "Run 'sothis analyse --steps collect preprocess merge' with "
                                               "'analyse: spectra: planets' first.")
     star = r.star_file or cfg.analyse.model_options.get("star_file")
