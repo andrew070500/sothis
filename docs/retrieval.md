@@ -52,8 +52,8 @@ retrieve:
 | `name` | `retrieval` | folder of this run |
 | `planet` | `analyse: planet`, else the first | one planet: letter or name (`c`, `bet Pic c`), or its file number (0 = first); `sothis retrieve <config> --planet c` does the same. Give every planet its own `name` |
 | `species` | `[H2O, CO]` | molecules, each with a free abundance |
-| `profile` | `nodes` | `nodes`: temperature free at 7 pressures, never rising with height; `eddington`: `T_int` and `k_IR` as in the CCF templates |
-| `clouds` | false | add one grey cloud (3 parameters) |
+| `profile` | `nodes` | `nodes`: temperature free at 7 pressures, never rising with height; `gradients`: the same freedom but a smooth curve, given by its slope at 7 pressures; `eddington`: `T_int` and `k_IR` as in the CCF templates |
+| `clouds` | false | `true`: add one grey cloud (3 parameters); `power`: the same cloud, but its opacity changes with wavelength (4 parameters) |
 | `priors` | {} | changes to the table below |
 | `skip` | [] | nights or band letters to leave out |
 | `skip_wavelengths` | [] | stretches to leave out in all nights, `[[from, to]]` in nm, e.g. where the star's other side shows leftovers |
@@ -77,12 +77,15 @@ retrieve:
 | `log_<species>` | -10 to -1 | log10 of the volume mixing ratio, the same at all heights |
 | `T_bottom` | 1000 to 8000 K | `nodes`: temperature at 100 bar |
 | `T_ratio_1` ... `T_ratio_6` | 0.3 to 1 | `nodes`: temperature of each node divided by the one below it |
+| `T_1bar` | 500 to 5000 K | `gradients`: temperature at 1 bar |
+| `T_gradient_1` ... `T_gradient_7` | 0 to 0.4 (1 to 3), 0 to 0.2 (4 to 7) | `gradients`: dlnT/dlnP at 100, 4.6, 0.22, 0.01, 4.6e-4, 2.2e-5 and 1e-6 bar, a straight line in between; 0 = constant temperature |
 | `T_int`, `log_k_IR` | 500 to 3000 K, -4 to 0.5 | `eddington` |
 | `log_g` | 3.5 to 5 | cm/s2 |
 | `vsini` | 1 to 50 km/s | |
 | `velocity` | -20 to 20 km/s | on top of the planet's calculated velocity |
 | `radius` | not used | Jupiter radii; add it to `priors` to use it, see below |
 | `log_P_cloud`, `log_k_cloud`, `f_sed` | -4 to 1.5, -4 to 2, 0 to 10 | cloud base [bar], opacity there [cm2/g], how fast it thins out above |
+| `cloud_slope` | -4 to 0 | `clouds: power`: opacity ~ wavelength^slope, with `log_k_cloud` at 2500 nm. 0 is the grey cloud (grains larger than the wavelength), -4 very small grains |
 
 ## What is compared
 
@@ -125,7 +128,7 @@ In `<project>/retrieval/<name>/`:
   Gaussian priors their proper weight.
 - Lines weakened by the reduction are not corrected here.
 - Scattering is not included: BeAR's solver used here (short characteristics) only takes absorption and emission. The
-  cloud is grey (the same opacity at all wavelengths) and only absorbs. Rayleigh scattering is very weak at 1.4 to 5 µm; scattering by cloud particles may not be.
+  cloud only absorbs, and its opacity is the same at all wavelengths or a power law: no features of a mineral. Rayleigh scattering is very weak at 1.4 to 5 µm; scattering by cloud particles may not be.
 - The abundances don't change with height, and hydrogen and helium fill what the molecules leave.
 - The star's spectrum is not shifted by its velocity relative to the planet.
 - Above the hottest temperature of an opacity file (often 3000 to 3500 K) its last table is used. In a K-band

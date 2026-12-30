@@ -148,8 +148,8 @@ retrieve:
   name: retrieval            # results in <project>/retrieval/<name>; a new name keeps the earlier run
   planet: null               # one planet, e.g. b or bet Pic b; null = analyse: planet, else the first
   species: [H2O, CO]         # each gets a free abundance. H2O__POKAZATEL picks a line list
-  profile: nodes             # nodes (free temperature at 7 pressures) | eddington (T_int and k_IR, as in the CCF models)
-  clouds: false              # true: one grey cloud, 3 more parameters
+  profile: nodes             # nodes (free temperature at 7 pressures) | gradients (smooth, free slope at 7 pressures) | eddington (T_int and k_IR, as in the CCF models)
+  clouds: false              # true: one grey cloud, 3 more parameters | power: its opacity changes with wavelength, 4 more
   skip: []                   # nights or band letters to leave out, e.g. [H]
   skip_wavelengths: []       # stretches to leave out in all nights, nm, e.g. [[3470, 3530]]
   flux_scale: night          # night (one free flux scale per night) | all (one for all nights)
@@ -187,13 +187,24 @@ retrieve:
     T_ratio_4: [0.3, 1]      # at 4.6e-4 bar
     T_ratio_5: [0.3, 1]      # at 2.2e-5 bar
     T_ratio_6: [0.3, 1]      # at 1e-6 bar
+    # with profile: gradients (then remove the T_ lines above). Gradient = dlnT/dlnP; 0 = constant temperature
+    # T_1bar: [500, 5000]    # K, at 1 bar
+    # T_gradient_1: [0, 0.4] # at 100 bar
+    # T_gradient_2: [0, 0.4] # at 4.6 bar
+    # T_gradient_3: [0, 0.4] # at 0.22 bar
+    # T_gradient_4: [0, 0.2] # at 0.01 bar
+    # T_gradient_5: [0, 0.2] # at 4.6e-4 bar
+    # T_gradient_6: [0, 0.2] # at 2.2e-5 bar
+    # T_gradient_7: [0, 0.2] # at 1e-6 bar
     # with profile: eddington (then remove the T_ lines above)
     # T_int: [500, 3000]     # K
     # log_k_IR: [-4, 0.5]    # cm2/g
     # radius: [1.2, 1.8]     # Jupiter radii; off by default: the depth of the lines is then not used (see docs)
-    # with clouds: true
+    # with clouds: true or power
     # log_P_cloud: [-4, 1.5] # base of the cloud, bar
-    # log_k_cloud: [-4, 2]   # opacity at the base, cm2/g
+    # log_k_cloud: [-4, 2]   # opacity at the base, cm2/g (with power: at 2500 nm)
     # f_sed: [0, 10]         # how fast the cloud thins out above its base
+    # with clouds: power
+    # cloud_slope: [-4, 0]   # opacity ~ wavelength^slope: 0 = grey (large grains), -4 = small grains; can't go beyond
   # Fixed in the code, not settings: running mean of 301 pixels that removes the continuum, outliers beyond
   # 4 sigma left out, He/H2 = 0.158, abundances constant with height, temperature never rising with height.

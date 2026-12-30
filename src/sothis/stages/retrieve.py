@@ -51,7 +51,7 @@ def settings_of(cfg: Config) -> dict:
     return {
         "planet": analysis.planet_for(name), "spectrum": str(spectrum), "folder": str(folder / str(r.name)),
         "tables": str(folder / "opacity_tables"), "opacities": str(r.opacities) if r.opacities else None,
-        "star_file": str(star) if star else None, "species": r.species, "profile": r.profile, "clouds": bool(r.clouds),
+        "star_file": str(star) if star else None, "species": r.species, "profile": r.profile, "clouds": r.clouds,
         "priors": r.priors, "skip": r.skip, "skip_wavelengths": r.skip_wavelengths,
         "flux_scale": r.flux_scale, "flux_error": r.flux_error, "free_flux": r.free_flux,
         "photometry": r.photometry, "noise_factor": r.noise_factor,

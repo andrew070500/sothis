@@ -165,8 +165,8 @@ class RetrieveConfig:
     name: str = "retrieval"  # folder below <project>/retrieval; another name keeps an earlier run
     planet: int | str | None = None  # letter, name or file number (0: first); default: analyse.planet, else the first
     species: list[str] = field(default_factory=lambda: ["H2O", "CO"])  # H2O, CO, 13CO, ...; H2O__POKAZATEL picks a line list
-    profile: str = "nodes"  # nodes: free temperatures; eddington: T_int and k_IR, as the CCF templates
-    clouds: bool = False  # one grey cloud
+    profile: str = "nodes"  # nodes: free temperatures; gradients: smooth, free slopes; eddington: T_int and k_IR, as the CCF templates
+    clouds: bool | str = False  # true or grey: one grey cloud; power: its opacity changes with wavelength
     priors: dict[str, Any] = field(default_factory=dict)  # parameter: [lowest, highest], or a number to fix it
     skip: list[str] = field(default_factory=list)  # nights (name) or bands (letter, e.g. H) left out
     skip_wavelengths: list[list[float]] = field(default_factory=list)  # [from, to] in nm, left out in all nights
@@ -209,8 +209,11 @@ def _check_retrieve(r: RetrieveConfig) -> RetrieveConfig:
         setattr(r, key, [str(x) for x in ([value] if isinstance(value, str) else value or [])])
     if not r.species or len(set(r.species)) != len(r.species):
         raise ConfigError("retrieve.species must be a list of different molecules")
-    if r.profile not in ("nodes", "eddington"):
-        raise ConfigError("retrieve.profile must be nodes or eddington")
+    if r.profile not in ("nodes", "gradients", "eddington"):
+        raise ConfigError("retrieve.profile must be nodes, gradients or eddington")
+    r.clouds = True if r.clouds == "grey" else r.clouds
+    if not isinstance(r.clouds, bool) and r.clouds != "power":
+        raise ConfigError("retrieve.clouds must be false, true (grey) or power")
     if r.flux_scale not in ("night", "all"):
         raise ConfigError("retrieve.flux_scale must be night or all")
     try:

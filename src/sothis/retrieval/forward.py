@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .opacities import CLOUD_CROSS_SECTION, CLOUD_SYMBOL, bear_symbols
+from .opacities import CLOUD_CROSS_SECTION, CLOUD_GASES, bear_symbols, cloud_folder
 
 C_KMS = 299792.458
 AMU = 1.66053907e-24  # g
@@ -76,8 +76,21 @@ def node_profile(pressure, t_bottom: float, ratios, node_pressure) -> np.ndarray
     return PchipInterpolator(np.log10(node_pressure)[order], nodes[order])(np.log10(pressure))
 
 
+def gradient_profile(pressure, t_1bar: float, gradients, node_pressure) -> np.ndarray:
+    """Smooth free profile: temperature at 1 bar and the gradient dlnT/dlnP at every node.
+
+    Between the nodes the gradient is a straight line in log pressure, so the temperature has no steps.
+    Gradients of 0 or more exclude an inversion.
+    """
+    from scipy.interpolate import make_interp_spline
+
+    order = np.argsort(node_pressure)
+    ln_t = make_interp_spline(np.log(node_pressure)[order], np.asarray(gradients, float)[order], k=1).antiderivative()
+    return t_1bar * np.exp(ln_t(np.log(pressure)) - ln_t(0.0))
+
+
 def cloud_abundance(pressure, base: float, kappa: float, fsed: float, mean_weight) -> np.ndarray:
-    """Grey cloud: opacity ``kappa`` [cm2/g] at its base [bar], falling as (P/base)^fsed above, none below.
+    """Cloud: opacity ``kappa`` [cm2/g] at its base [bar], falling as (P/base)^fsed above, none below.
 
     Returned as the abundance of a made-up gas with a constant cross-section, which BeAR can treat on any grid.
     """
@@ -86,17 +99,31 @@ def cloud_abundance(pressure, base: float, kappa: float, fsed: float, mean_weigh
     return opacity * mean_weight * AMU / CLOUD_CROSS_SECTION
 
 
+def cloud_mixture(slope: float) -> dict[float, float]:
+    """{slope of a made-up gas: its share} that gives opacity ~ wavelength^``slope``.
+
+    A mixture of the two nearest gases: within 2% of the power law from 1.4 to 5.3 um.
+    """
+    known = np.array(sorted(CLOUD_GASES))
+    if not known[0] <= slope <= known[-1]:
+        raise ValueError(f"cloud_slope has to be between {known[0]:g} and {known[-1]:g}, not {slope:g}")
+    k = min(int(np.searchsorted(known, slope, side="right")) - 1, len(known) - 2)
+    upper = float((slope - known[k]) / (known[k + 1] - known[k]))
+    return {float(known[k]): 1 - upper, float(known[k + 1]): upper}
+
+
 class Planet:
     """BeAR's emission model on the wavenumber grid of ``tables`` (made by :func:`opacities.build`)."""
 
-    def __init__(self, tables: str | Path, species: list[str], gpu: bool = False, clouds: bool = False,
+    def __init__(self, tables: str | Path, species: list[str], gpu: bool = False,
+                 clouds: bool | str = False,
                  levels: int = 60, pressure_range=(1e2, 1e-6), log: str | None = None):
         bear = load_bear()
         tables = Path(tables)
         self.tables = tables
         self.symbols = bear_symbols(species)
         self.species = list(species)
-        self.clouds = clouds
+        self.cloud_slopes = [] if not clouds else list(CLOUD_GASES) if clouds == "power" else [0.0]
         self.pressure = np.logspace(*np.log10(pressure_range), levels)  # bottom to top
         config = bear.Config()
         config.use_gpu = bool(gpu)
@@ -108,9 +135,8 @@ class Planet:
         full = np.loadtxt(tables / "wavenumber_full.dat", skiprows=1)
         names = ["CIA-H2-H2", "CIA-H2-He", "H2", "He"] + [self.symbols[s] for s in species]
         folders = ["CIA-H2-H2", "CIA-H2-He", "Rayleigh", "Rayleigh"] + list(species)
-        if clouds:
-            names.append(CLOUD_SYMBOL)
-            folders.append("cloud")
+        names += [CLOUD_GASES[s] for s in self.cloud_slopes]
+        folders += [cloud_folder(s) for s in self.cloud_slopes]
         with quiet(log or os.devnull):
             # limits just inside the file's grid: BeAR adds the point beyond each of them
             grid = bear.SpectralGrid(config, 1e4 / (0.5 * (full[-1] + full[-2])), 1e4 / (0.5 * (full[0] + full[1])))
@@ -133,7 +159,8 @@ class Planet:
     def spectrum(self, temperature, abundances: dict[str, float], log_g: float, cloud=None) -> np.ndarray:
         """Flux at the top of the atmosphere [erg/s/cm2/cm] at ``self.wavelength``.
 
-        ``abundances``: volume mixing ratios, constant with height. ``cloud``: (base [bar], kappa [cm2/g], fsed).
+        ``abundances``: volume mixing ratios, constant with height. ``cloud``: (base [bar], kappa [cm2/g], fsed) and, with
+        ``clouds="power"``, the slope: opacity ~ wavelength^slope, kappa at CLOUD_WAVELENGTH.
         """
         n = len(self.pressure)
         total = sum(abundances.values())
@@ -141,10 +168,11 @@ class Planet:
         names = ["H2", "He"] + [self.symbols[s] for s in self.species]
         values = [h2, h2 * HE_TO_H2] + [abundances[s] for s in self.species]
         mixing = np.tile(values, (n, 1))
-        if self.clouds:
-            names.append(CLOUD_SYMBOL)
-            extra = np.zeros(n) if cloud is None else cloud_abundance(self.pressure, *cloud, 2.33)
-            mixing = np.column_stack([mixing, extra])
+        if self.cloud_slopes:
+            extra = np.zeros(n) if cloud is None else cloud_abundance(self.pressure, *cloud[:3], 2.33)
+            share = {0.0: 1.0} if cloud is None or len(cloud) == 3 else cloud_mixture(cloud[3])
+            names += [CLOUD_GASES[s] for s in self.cloud_slopes]
+            mixing = np.column_stack([mixing] + [extra * share.get(s, 0.0) for s in self.cloud_slopes])
         flux = self.model.calcSpectrum(10 ** log_g, 1.0, 1.0, self.pressure, np.asarray(temperature, float), names,
                                        mixing, [], False)
         return np.array(flux)[::-1] * 1e7  # W/m2/um -> erg/s/cm2/cm

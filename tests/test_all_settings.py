@@ -61,7 +61,8 @@ def test_priors_are_the_defaults():
     base = {"species": r.species, "clouds": False}
     assert (retrieve.parameter_ranges({**base, "profile": "nodes", "priors": r.priors})
             == retrieve.parameter_ranges({**base, "profile": "nodes"}))
-    for name, (low, high) in {**retrieve.PROFILES["eddington"], **retrieve.CLOUD_PRIORS}.items():
+    for name, (low, high) in {**retrieve.PROFILES["gradients"], **retrieve.PROFILES["eddington"], **retrieve.CLOUD_PRIORS,
+                              **retrieve.CLOUD_SLOPE_PRIOR}.items():
         got = re.search(rf"# {name}: \[(\S+), (\S+)\]", TEXT)
         assert (float(got[1]), float(got[2])) == (low, high), name
 

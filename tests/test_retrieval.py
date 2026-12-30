@@ -100,6 +100,50 @@ def test_node_profile_has_no_inversion():
     assert t[0] == pytest.approx(4000) and t[1] == pytest.approx(3200) and (np.diff(t) <= 1e-9).all()
 
 
+def test_gradient_profile_is_smooth():
+    nodes, pressure = np.logspace(2, -6, 7), np.logspace(2, -6, 801)
+    constant = forward.gradient_profile(pressure, 2000.0, [0.1] * 7, nodes)
+    assert constant == pytest.approx(2000 * pressure ** 0.1)
+    t = forward.gradient_profile(pressure, 2000.0, [0.3, 0.1, 0.2, 0.0, 0.1, 0.0, 0.05], nodes)
+    slope = np.gradient(np.log(t), np.log(pressure))
+    assert (np.diff(t) <= 1e-9).all() and np.abs(np.diff(slope)).max() < 0.003
+    assert slope[[0, 400]] == pytest.approx([0.3, 0.0], abs=2e-3)
+
+
+def test_cloud_mixture_is_a_power_law():
+    x = np.log(np.linspace(1400, 5300, 50) / opacities.CLOUD_WAVELENGTH)
+    for slope in (0.0, -0.25, -1.0, -2.6, -3.75, -4.0):
+        got = sum(share * np.exp(s * x) for s, share in forward.cloud_mixture(slope).items())
+        assert got == pytest.approx(np.exp(slope * x), rel=0.02)
+    with pytest.raises(ValueError, match="cloud_slope"):
+        forward.cloud_mixture(0.5)
+
+
+@needs_bear
+def test_cloud_opacity_follows_the_slope(tables):
+    """A thin cloud over a hot bottom: what it takes away is proportional to its opacity."""
+    wl = forward.Planet(tables, ["CO"], levels=40).wavelength
+    planet = forward.Planet(tables, ["CO"], levels=40, clouds="power")
+    grey = forward.Planet(tables, ["CO"], levels=40, clouds=True)
+    t = forward.eddington_profile(planet.pressure, 1700, 0.02, 4.2)
+
+    def change(model, *slope):
+        return 1 - model.spectrum(t, {"CO": 0.0}, 4.2, (1e-2, 0.01, 0.5, *slope)) / model.spectrum(t, {"CO": 0.0}, 4.2)
+
+    assert change(planet, 0.0) == pytest.approx(change(grey), rel=1e-3)
+    assert change(grey).min() > 1e-3
+    expected = (wl / opacities.CLOUD_WAVELENGTH) ** -2.3
+    assert change(planet, -2.3) / change(grey) == pytest.approx(expected, rel=0.03)
+
+
+def test_older_tables_get_the_new_clouds(input_data, tables):
+    import shutil
+
+    shutil.rmtree(tables / "cloud-2")
+    assert opacities.build(tables.parent, input_data, ["H2O", "CO"], REGION, sampling=2) == tables
+    assert (tables / "cloud-2" / "filelist.dat").exists()
+
+
 @needs_bear
 def test_spectrum_of_an_isothermal_planet_is_a_blackbody(tables):
     planet = forward.Planet(tables, ["H2O", "CO"], levels=40)
@@ -248,13 +292,17 @@ def test_priors():
         retrieve.parameter_ranges({**SETTINGS, "priors": {"log_NH3": [-6, -2]}})
     with pytest.raises(ValueError, match="lowest, highest"):
         retrieve.parameter_ranges({**SETTINGS, "priors": {"log_CO": [-2, -6]}})
+    free, _ = retrieve.parameter_ranges({**SETTINGS, "profile": "gradients", "clouds": "power"})
+    assert {"T_1bar", "T_gradient_7", "f_sed", "cloud_slope"} <= set(free) and "T_int" not in free
+    with pytest.raises(ValueError, match="cloud_slope"):
+        retrieve.parameter_ranges({**SETTINGS, "clouds": "power", "priors": {"cloud_slope": [-5, 0]}})
 
 
 CLOUDY = {"log_P_cloud": -1.0, "log_k_cloud": -1.0, "f_sed": 2.0}
 
 
 @needs_bear
-@pytest.mark.parametrize("cloudy", [False, True])
+@pytest.mark.parametrize("cloudy", [False, True, "power"])
 def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path, cloudy):
     pytest.importorskip("nautilus")
     pytest.importorskip("corner")
@@ -268,8 +316,13 @@ def test_retrieval_finds_an_injected_planet(input_data, tables, tmp_path, cloudy
     if cloudy:  # with a radius: only the first night's brightness is known
         settings |= {"clouds": True, "flux_error": 0.05, "free_flux": ["2025-01-02_K2166"]}
         settings["priors"] |= CLOUDY | {"radius": [0.5, 2.0], "log_g": {"mean": 4.2, "error": 0.05}}
+    smooth = {"T_1bar": 2100.0} | {f"T_gradient_{i}": g for i, g in enumerate((0.2, 0.2, 0.15, 0.1, 0.05, 0.0, 0.0), 1)}
+    if cloudy == "power":  # and the smooth temperature profile, with its middle free
+        settings |= {"clouds": "power", "profile": "gradients"}
+        settings["priors"] = {k: v for k, v in settings["priors"].items() if k not in ("log_k_IR", "T_int")} | smooth | {
+            "cloud_slope": -2.0, "T_1bar": [1500, 3000], "T_gradient_3": [0, 0.4]}
     model = retrieve.Model(settings, tables)
-    truth = {"log_H2O": -3.5, "log_CO": -3.0, "log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0} | CLOUDY
+    truth = {"log_H2O": -3.5, "log_CO": -3.0, "log_g": 4.2, "vsini": 20.0, "log_k_IR": -1.7, "T_int": 1700.0} | CLOUDY | smooth | {"cloud_slope": -2.0}
     contrast = model.contrast(truth)
     if cloudy:
         settings["photometry"] = [{"wavelengths": REGION[0], "contrast": float(contrast.mean()), "error": float(contrast.mean() / 20)}]
@@ -308,7 +361,8 @@ def test_config_section(tmp_path):
     r = config(tmp_path, species="H2O", skip="H", resolution="1e5", opacities="data").retrieve
     assert (r.species, r.skip, r.resolution, r.opacities) == (["H2O"], ["H"], 1e5, tmp_path / "data")
     assert config(tmp_path).retrieve.species == ["H2O", "CO"]
-    for wrong in ({"colour": 1}, {"profile": "x"}, {"flux_scale": "band"}, {"flux_error": 0}, {"skip_wavelengths": [3470, 3530]}, {"skip_wavelengths": [[3530, 3470]]}, {"noise_factor": 0.5}, {"noise_factor": {"H": 9}}, {"noise_factor": {"all": 4, "H": 0}}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
+    assert [config(tmp_path, clouds=c).retrieve.clouds for c in (False, True, "grey", "power")] == [False, True, True, "power"]
+    for wrong in ({"colour": 1}, {"profile": "x"}, {"clouds": "x"}, {"clouds": 2}, {"flux_scale": "band"}, {"flux_error": 0}, {"skip_wavelengths": [3470, 3530]}, {"skip_wavelengths": [[3530, 3470]]}, {"noise_factor": 0.5}, {"noise_factor": {"H": 9}}, {"noise_factor": {"all": 4, "H": 0}}, {"photometry": [{"contrast": 1e-4}]}, {"free_flux": ["H"], "flux_scale": "all"}, {"species": ["CO", "CO"]}, {"name": "a/b"},
                   {"sampling": 0}, {"levels": "many"}):
         with pytest.raises(ConfigError, match="retrieve"):
             config(tmp_path, **wrong)

@@ -23,8 +23,11 @@ LINES = "opacities/lines/line_by_line"
 CIA = "opacities/continuum/collision_induced_absorptions"
 LOSCHMIDT = 2.686780111e19  # molecules per cm3 in one amagat
 CIA_PAIRS = {"CIA-H2-H2": "H2--H2", "CIA-H2-He": "H2--He"}
-CLOUD_SYMBOL = "Ti+"  # stands for the grey cloud, see forward.py: BeAR only takes names from its own list
-CLOUD_CROSS_SECTION = 1e-18  # cm2, any wavelength; the "abundance" of the cloud is scaled to it
+CLOUD_CROSS_SECTION = 1e-18  # cm2 at CLOUD_WAVELENGTH; the "abundance" of the cloud is scaled to it
+CLOUD_WAVELENGTH = 2500.0  # nm
+# The cloud runs as made-up gases, one per slope of ln(opacity) against ln(wavelength); 0 is the grey cloud. See
+# forward.py. The names mean nothing: BeAR only takes them from its own list, and bear_symbols never uses these.
+CLOUD_GASES = dict(zip(np.arange(0, -4.1, -0.5).tolist(), ("Ti+", "Si", "Mg", "SiO2", "CS2", "SH", "N2", "C", "O")))
 
 
 def input_data_path(path: str | Path | None = None) -> Path:
@@ -123,6 +126,21 @@ def write_table(folder: Path, pressures, temperatures, tables, log: bool) -> Non
     (folder / "filelist.dat").write_text("\n".join(lines) + "\n")
 
 
+def cloud_folder(slope: float) -> str:
+    """Folder of the made-up gas for ``slope``; the grey one keeps the name it had before there were others."""
+    return "cloud" if slope == 0 else f"cloud{slope:g}"
+
+
+def write_clouds(out: Path) -> None:
+    """The tables of the made-up cloud gases that ``out`` doesn't have yet."""
+    missing = [s for s in CLOUD_GASES if not (out / cloud_folder(s) / "filelist.dat").exists()]
+    if missing:
+        wavelength = 1e7 / np.loadtxt(out / "wavenumber_full.dat", skiprows=1)
+    for slope in missing:
+        row = np.log10(CLOUD_CROSS_SECTION) + slope * np.log10(wavelength / CLOUD_WAVELENGTH)
+        write_table(out / cloud_folder(slope), [1.0], [1000.0], lambda i, row=row: [row], log=True)
+
+
 def build(folder: str | Path, input_data: Path, species: list[str], regions_nm, sampling: int = 4) -> Path:
     """Write the BeAR tables for ``species`` below ``folder``; an identical earlier build is reused.
 
@@ -142,6 +160,7 @@ def build(folder: str | Path, input_data: Path, species: list[str], regions_nm, 
     text = json.dumps(recipe, sort_keys=True)
     out = Path(folder) / hashlib.sha256(text.encode()).hexdigest()[:12]
     if (out / "recipe.json").exists():
+        write_clouds(out)  # tables of an earlier version have the grey one only
         return out
     out.mkdir(parents=True, exist_ok=True)
 
@@ -166,10 +185,9 @@ def build(folder: str | Path, input_data: Path, species: list[str], regions_nm, 
             # pow(10, float32) of the logarithm: values far below 1e-38 are fine
             rows = [np.interp(wavenumber, f["wavenumbers"][:], a, left=-90, right=-90) for a in alpha]
             write_table(out / symbol, [1.0], f["t"][:], lambda i, rows=rows: rows, log=True)
-    write_table(out / "cloud", [1.0], [1000.0], lambda i: [np.full(len(wavenumber), np.log10(CLOUD_CROSS_SECTION))],
-                log=True)
     with open(out / "wavenumber_full.dat", "w") as f:
         f.write(f"{len(wavenumber)}\n")
         np.savetxt(f, wavenumber, fmt="%.10f")
+    write_clouds(out)
     (out / "recipe.json").write_text(text)  # last: marks a complete build
     return out

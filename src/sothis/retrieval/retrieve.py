@@ -21,7 +21,7 @@ import pandas as pd
 
 from . import data as spectra
 from . import opacities
-from .forward import Grid, Planet, broadening_kernel, eddington_profile, node_profile, read_star
+from .forward import Grid, Planet, broadening_kernel, eddington_profile, gradient_profile, node_profile, read_star
 from .likelihood import Likelihood
 
 log = logging.getLogger("sothis")
@@ -36,14 +36,17 @@ PRIORS = {
 PROFILES = {
     "eddington": {"T_int": (500.0, 3000.0), "log_k_IR": (-4.0, 0.5)},
     "nodes": {"T_bottom": (1000.0, 8000.0)} | {f"T_ratio_{i}": (0.3, 1.0) for i in range(1, 7)},
+    # dlnT/dlnP; smaller in the thin upper half, where the temperature of a planet far from its star falls slowly
+    "gradients": {"T_1bar": (500.0, 5000.0)} | {f"T_gradient_{i}": (0.0, 0.4 if i < 4 else 0.2) for i in range(1, 8)},
 }
 CLOUD_PRIORS = {
     "log_P_cloud": (-4.0, 1.5),  # base, bar
     "log_k_cloud": (-4.0, 2.0),  # opacity at the base, cm2/g
     "f_sed": (0.0, 10.0),  # how fast it thins out above the base
 }
+CLOUD_SLOPE_PRIOR = {"cloud_slope": (-4.0, 0.0)}  # with clouds: power; opacity ~ wavelength^slope, 0 = grey
 REPORT_SECONDS = 300
-NODE_PRESSURE = np.logspace(2, -6, 7)  # bar, T_bottom at the first one
+NODE_PRESSURE = np.logspace(2, -6, 7)  # bar, T_bottom and T_gradient_1 at the first one
 
 
 def gaussian_priors(settings: dict) -> dict[str, tuple[float, float]]:
@@ -61,6 +64,7 @@ def parameter_ranges(settings: dict) -> tuple[dict[str, tuple[float, float]], di
     """(free parameters with their range, fixed parameters) of a run. Gaussian priors: mean +- 5 errors."""
     ranges: dict = {f"log_{s}": VMR_PRIOR for s in settings["species"]}
     ranges |= PROFILES[settings["profile"]] | PRIORS | (CLOUD_PRIORS if settings["clouds"] else {})
+    ranges |= CLOUD_SLOPE_PRIOR if settings["clouds"] == "power" else {}
     given = settings.get("priors") or {}
     unknown = set(given) - set(ranges) - {"radius"}  # used only if given, see likelihood.py
     if unknown:
@@ -77,6 +81,10 @@ def parameter_ranges(settings: dict) -> tuple[dict[str, tuple[float, float]], di
         else:
             raise ValueError(f"retrieve.priors.{name}: give [lowest, highest], {{mean: , error: }} or one number, "
                              f"not {value}")
+    slope = np.atleast_1d(free.get("cloud_slope", fixed.get("cloud_slope", 0.0)))
+    low, high = CLOUD_SLOPE_PRIOR["cloud_slope"]
+    if slope.min() < low or slope.max() > high:
+        raise ValueError(f"retrieve.priors.cloud_slope has to stay between {low:g} and {high:g} (a Gaussian: 5 errors)")
     if settings.get("photometry") and not {"radius"} & {*free, *fixed}:
         raise ValueError("retrieve.photometry needs a radius in priors")
     if min(free.get("radius", [fixed.get("radius", 1)])) <= 0:
@@ -100,12 +108,17 @@ class Model:
         pressure = self.planet.pressure
         if self.settings["profile"] == "eddington":
             return eddington_profile(pressure, p["T_int"], 10 ** p["log_k_IR"], p["log_g"])
+        if self.settings["profile"] == "gradients":
+            return gradient_profile(pressure, p["T_1bar"], [p[f"T_gradient_{i}"] for i in range(1, 8)], NODE_PRESSURE)
         return node_profile(pressure, p["T_bottom"], [p[f"T_ratio_{i}"] for i in range(1, 7)], NODE_PRESSURE)
 
     def flux(self, p: dict[str, float], only: str | None = None) -> np.ndarray:
         """Flux of the planet [erg/s/cm2/cm] as the spectrograph sees it. ``only``: just this species."""
         vmr = {s: 10 ** p[f"log_{s}"] if only in (None, s) else 0.0 for s in self.species}
-        cloud = (10 ** p["log_P_cloud"], 10 ** p["log_k_cloud"], p["f_sed"]) if self.settings["clouds"] else None
+        cloud = None
+        if self.settings["clouds"]:
+            cloud = (10 ** p["log_P_cloud"], 10 ** p["log_k_cloud"], p["f_sed"])
+            cloud += (p["cloud_slope"],) if self.settings["clouds"] == "power" else ()
         flux = self.planet.spectrum(self.temperature(p), vmr, p["log_g"], cloud)
         kernel = broadening_kernel(self.grid.step_kms, p["vsini"], self.settings["epsilon"], self.settings["resolution"])
         return self.grid.convolve(flux, kernel)
